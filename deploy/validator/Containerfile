@@ -1,0 +1,20 @@
+# Example: ossfs with ClamAV validation. clamd runs in its own container
+# (e.g. docker.io/clamav/clamav) reachable as "clamav:3310" on the backend
+# network; this image only contains the client.
+#
+#   podman build -t localhost/ossfs:clamav -f deploy/validator/Containerfile deploy/validator
+#   OSSFS_VALIDATE_COMMAND=/usr/local/bin/ossfs-validate
+FROM localhost/ossfs:latest AS ossfs
+
+FROM docker.io/library/alpine:3
+RUN apk add --no-cache clamav-clamdscan \
+ && adduser -D -H -u 65532 ossfs \
+ && mkdir -p /data && chown 65532:65532 /data
+COPY clamd.conf /etc/clamav/clamd.conf
+COPY ossfs-validate /usr/local/bin/ossfs-validate
+COPY --from=ossfs /ossfs /ossfs
+USER 65532:65532
+ENV OSSFS_DATA_DIR=/data OSSFS_LISTEN=0.0.0.0:8080 OSSFS_VALIDATE_COMMAND=/usr/local/bin/ossfs-validate
+VOLUME ["/data"]
+ENTRYPOINT ["/ossfs"]
+CMD ["serve"]

@@ -1,0 +1,10 @@
+{{ t("email.uploaded.intro", uploader=uploader, count=files|length) }}
+
+{% for f in files %}- {{ f.name }} ({{ f.size }}){% if f.validation %} - {{ f.validation }}{% endif %}
+{% endfor %}
+{{ t("email.uploaded.button") }}: {{ link }}
+{{ t("email.your_code") }} {{ code }}
+{{ t("email.expires_at", date=expires_at) }}
+
+--
+{{ t("email.footer", site=site_name) }}

@@ -1,0 +1,10 @@
+{% extends "layout.html" %}
+{% block content %}
+<p>{{ t("email.uploaded.intro", uploader=uploader, count=files|length) }}</p>
+<ul>
+{% for f in files %}<li><strong>{{ f.name }}</strong> ({{ f.size }}){% if f.validation %} – {{ f.validation }}{% endif %}</li>
+{% endfor %}</ul>
+<p style="margin:24px 0;"><a href="{{ link }}" style="background:#2563eb;color:#ffffff;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:600;">{{ t("email.uploaded.button") }}</a></p>
+<p>{{ t("email.your_code") }} <strong style="font-family:Menlo,Consolas,monospace;">{{ code }}</strong></p>
+<p style="color:#6b7280;">{{ t("email.expires_at", date=expires_at) }}</p>
+{% endblock %}

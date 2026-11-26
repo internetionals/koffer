@@ -1,0 +1,5 @@
+#!/bin/sh
+# ossfs validation hook: $1 = path of the uploaded (plaintext) blob,
+# $2 = original filename. Exit 0 = clean, 1 = rejected, other = error.
+# clamdscan uses exactly these exit codes.
+exec clamdscan --stream --no-summary --infected "$1"

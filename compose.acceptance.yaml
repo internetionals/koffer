@@ -1,0 +1,27 @@
+# Acceptance environment: replaces the postfix relay by Mailpit so no mail
+# leaves the environment. Web UI on http://localhost:8025
+#
+#   docker compose -f compose.yaml -f compose.acceptance.yaml up -d
+services:
+  ossfs:
+    environment:
+      OSSFS_SMTP_HOST: mailpit
+      OSSFS_SMTP_PORT: "1025"
+      OSSFS_SMTP_TLS: none
+
+  smtp:
+    # Not started in acceptance (only with `--profile relay`).
+    profiles: [relay]
+
+  mailpit:
+    image: docker.io/axllent/mailpit:latest
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      MP_SMTP_BIND_ADDR: 0.0.0.0:1025
+      MP_UI_BIND_ADDR: 0.0.0.0:8025
+      MP_MAX_MESSAGES: "5000"
+    ports:
+      - "${PUBLISH_MAILPIT:-8025}:8025"
+    networks: [backend, frontend]

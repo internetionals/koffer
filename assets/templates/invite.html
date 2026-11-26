@@ -1,0 +1,16 @@
+{% extends "layout.html" %}
+{% block content %}
+<p>{{ t("email.invite.updated_intro" if updated else "email.invite.intro", owner=owner) }}</p>
+{% if message %}<blockquote style="margin:16px 0;padding:8px 16px;border-left:4px solid #d1d5db;color:#374151;white-space:pre-wrap;">{{ message }}</blockquote>{% endif %}
+<p style="margin:24px 0;"><a href="{{ link }}" style="background:#2563eb;color:#ffffff;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:600;">{{ t("email.invite.button") }}</a></p>
+<p>{{ t("email.your_code") }} <strong style="font-family:Menlo,Consolas,monospace;font-size:17px;">{{ code }}</strong><br>
+<span style="color:#6b7280;">{{ t("email.enter_code_at", url=base_url) }}</span></p>
+<ul>
+<li>{{ t("email.access_until", date=access_until) }}</li>
+{% if allow_download and max_downloads %}<li>{{ t("email.share.max_downloads", count=max_downloads) }}</li>{% endif %}
+{% if max_files %}<li>{{ t("email.invite.max_files", count=max_files) }}</li>{% endif %}
+{% if quota %}<li>{{ t("email.invite.quota", size=quota) }}</li>{% endif %}
+{% if extensions != "*" %}<li>{{ t("email.invite.extensions", list=extensions) }}</li>{% endif %}
+</ul>
+{% if e2e %}<p style="padding:12px;background:#fef3c7;border-radius:6px;">{% if key_in_link %}{{ t("email.e2e_key_in_link") }}{% else %}{{ t("email.e2e_key_manual", owner=owner) }}{% endif %}</p>{% endif %}
+{% endblock %}

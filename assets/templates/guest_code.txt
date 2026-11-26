@@ -1,0 +1,9 @@
+{{ t("email.guest_code.intro", code=context_code) }}
+
+    {{ code }}
+
+{{ t("email.code_valid", minutes=minutes) }}
+{{ t("email.code_ignore") }}
+
+--
+{{ t("email.footer", site=site_name) }}

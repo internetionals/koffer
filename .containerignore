@@ -1,0 +1,6 @@
+target
+.git
+tests
+deploy
+secrets
+*.md

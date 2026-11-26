@@ -1,0 +1,84 @@
+# Default deployment:
+#   proxy  (frontend + backend)  -> public entry point
+#   ossfs  (backend only)        -> no network access except the SMTP relay
+#   smtp   (backend + egress)    -> postfix relay that handles real mail delivery
+#
+#   ossfs generate-key > secrets/master.key   (or: podman run --rm ossfs generate-key)
+#   OSSFS_ALLOWED_USERS='*@example.com' SMTP_SENDER_DOMAINS=example.com docker compose up -d
+name: ossfs
+
+services:
+  ossfs:
+    build:
+      context: .
+      dockerfile: Containerfile
+    image: localhost/ossfs:latest
+    restart: unless-stopped
+    read_only: true
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      OSSFS_BASE_URL: ${OSSFS_BASE_URL:-http://localhost:8080}
+      OSSFS_SITE_NAME: ${OSSFS_SITE_NAME:-Secure File Transfer}
+      OSSFS_ALLOWED_USERS: ${OSSFS_ALLOWED_USERS:?set OSSFS_ALLOWED_USERS, e.g. *@example.com}
+      OSSFS_ALLOWED_RECIPIENTS: ${OSSFS_ALLOWED_RECIPIENTS:-*}
+      OSSFS_ALLOWED_NOTIFY_TARGETS: ${OSSFS_ALLOWED_NOTIFY_TARGETS:-*}
+      OSSFS_MASTER_KEY_FILE: /run/secrets/ossfs_master_key
+      OSSFS_SMTP_HOST: smtp
+      OSSFS_SMTP_PORT: "587"
+      OSSFS_SMTP_TLS: none            # internal hop only; the relay does TLS onwards
+      OSSFS_SMTP_FROM: ${OSSFS_SMTP_FROM:-Secure File Transfer <noreply@example.com>}
+      OSSFS_TRUST_PROXY: "true"
+      # Plain-http local testing needs non-Secure cookies; set to true behind HTTPS.
+      OSSFS_COOKIE_SECURE: ${OSSFS_COOKIE_SECURE:-false}
+      OSSFS_HSTS: ${OSSFS_HSTS:-false}
+      OSSFS_LOG_FORMAT: ${OSSFS_LOG_FORMAT:-text}
+    secrets:
+      - ossfs_master_key
+    volumes:
+      - ossfs-data:/data
+    networks: [backend]
+
+  proxy:
+    image: docker.io/library/caddy:2-alpine
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:8080}
+    ports:
+      - "${PUBLISH_HTTP:-8080}:8080"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [frontend, backend]
+    depends_on: [ossfs]
+
+  smtp:
+    image: docker.io/boky/postfix:latest
+    restart: unless-stopped
+    environment:
+      ALLOWED_SENDER_DOMAINS: ${SMTP_SENDER_DOMAINS:-example.com}   # domains ossfs may send from
+      RELAYHOST: ${SMTP_RELAYHOST:-}            # e.g. [smtp.example.com]:587; empty = direct delivery
+      RELAYHOST_USERNAME: ${SMTP_RELAYHOST_USERNAME:-}
+      # See the boky/postfix documentation for RELAYHOST_PASSWORD / XOAUTH2 / DKIM options.
+    networks: [backend, egress]
+
+networks:
+  backend:
+    internal: true      # no route to the outside world
+  frontend: {}
+  egress: {}
+
+volumes:
+  ossfs-data: {}
+  caddy-data: {}
+  caddy-config: {}
+
+secrets:
+  ossfs_master_key:
+    file: ./secrets/master.key

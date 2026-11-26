@@ -1,0 +1,141 @@
+# Example Kubernetes deployment. Assumes an SMTP relay Service named "smtp"
+# in the same namespace (pods labelled app.kubernetes.io/name=smtp) and an
+# ingress controller in namespace "ingress-nginx".
+#
+#   kubectl create secret generic ossfs-master-key --from-file=master.key=<(ossfs generate-key)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ossfs
+data:
+  OSSFS_BASE_URL: https://files.example.com
+  OSSFS_ALLOWED_USERS: "*@example.com"
+  OSSFS_ALLOWED_RECIPIENTS: "*"
+  OSSFS_SMTP_HOST: smtp
+  OSSFS_SMTP_PORT: "587"
+  OSSFS_SMTP_TLS: none
+  OSSFS_SMTP_FROM: "Secure File Transfer <noreply@example.com>"
+  OSSFS_TRUST_PROXY: "true"
+  OSSFS_LOG_FORMAT: json
+  OSSFS_MASTER_KEY_FILE: /run/secrets/ossfs/master.key
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ossfs-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 100Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ossfs
+  labels: {app.kubernetes.io/name: ossfs}
+spec:
+  replicas: 1            # SQLite: exactly one writer
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: ossfs}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: ossfs}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: ossfs
+          image: registry.example.com/ossfs:latest
+          args: [serve]
+          envFrom:
+            - configMapRef: {name: ossfs}
+          ports:
+            - {name: http, containerPort: 8080}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: master-key, mountPath: /run/secrets/ossfs, readOnly: true}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {memory: 512Mi}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: ossfs-data}
+        - name: master-key
+          secret: {secretName: ossfs-master-key, defaultMode: 0400}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ossfs
+spec:
+  selector: {app.kubernetes.io/name: ossfs}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+# Only the ingress controller may reach ossfs; ossfs may only reach the SMTP
+# relay (and DNS to resolve it).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ossfs
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: ossfs}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: ingress-nginx}
+      ports:
+        - {port: 8080, protocol: TCP}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: smtp}
+      ports:
+        - {port: 587, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ossfs
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 64m
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [files.example.com]
+      secretName: ossfs-tls
+  rules:
+    - host: files.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: ossfs, port: {name: http}}

@@ -1,0 +1,19 @@
+# Reverse proxy in front of ossfs. ossfs itself sits on an internal-only
+# network and cannot reach anything but the SMTP relay.
+{
+	admin off
+	# Set SITE_ADDRESS to your public hostname (e.g. files.example.com) to get
+	# automatic HTTPS; the default serves plain HTTP on :8080 for local testing.
+}
+
+{$SITE_ADDRESS::8080} {
+	encode zstd gzip
+	request_body {
+		# Must be larger than OSSFS_CHUNK_SIZE.
+		max_size 64MB
+	}
+	reverse_proxy ossfs:8080 {
+		# ossfs trusts the right-most X-Forwarded-For entry (OSSFS_TRUST_PROXY=true).
+		header_up X-Forwarded-For {remote_host}
+	}
+}

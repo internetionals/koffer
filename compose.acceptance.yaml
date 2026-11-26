@@ -3,11 +3,11 @@
 #
 #   docker compose -f compose.yaml -f compose.acceptance.yaml up -d
 services:
-  ossfs:
+  koffer:
     environment:
-      OSSFS_SMTP_HOST: mailpit
-      OSSFS_SMTP_PORT: "1025"
-      OSSFS_SMTP_TLS: none
+      KOFFER_SMTP_HOST: mailpit
+      KOFFER_SMTP_PORT: "1025"
+      KOFFER_SMTP_TLS: none
 
   smtp:
     # Not started in acceptance (only with `--profile relay`).

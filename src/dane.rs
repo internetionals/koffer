@@ -335,11 +335,11 @@ mod tests {
         assert!(parse_response(&bad, 0x1234).is_err());
     }
 
-    /// Needs a validating resolver: OSSFS_TEST_RESOLVER=127.0.0.1:15353 cargo test -- --ignored
+    /// Needs a validating resolver: KOFFER_TEST_RESOLVER=127.0.0.1:15353 cargo test -- --ignored
     #[tokio::test]
     #[ignore]
     async fn live() {
-        let r = std::env::var("OSSFS_TEST_RESOLVER").unwrap_or("127.0.0.1:15353".into());
+        let r = std::env::var("KOFFER_TEST_RESOLVER").unwrap_or("127.0.0.1:15353".into());
         let ms = MailSecurity::new(Some(r.clone()), PatternList::parse("partner.example"), false);
         let none = PatternList::parse("");
         let v = ms.check("someone@posteo.de", &none).await;
@@ -348,7 +348,7 @@ mod tests {
         assert_eq!(v.reason, "no_dnssec", "{v:?}");
         let v = ms.check("x@partner.example", &none).await;
         assert_eq!(v.reason, "secure_domain");
-        let v = ms.check("x@does-not-exist-ossfs-test.nl", &none).await;
+        let v = ms.check("x@does-not-exist-koffer-test.nl", &none).await;
         assert_eq!(v.reason, "no_domain", "{v:?}");
         let ms2 = MailSecurity::new(Some(r), PatternList::parse(""), true);
         assert_eq!(ms2.check("a@corp.example", &PatternList::parse("*@corp.example")).await.reason, "allowed_user_domain");

@@ -14,7 +14,8 @@ pub struct Db {
     conn: Arc<Mutex<Connection>>,
 }
 
-const MIGRATIONS: &[&str] = &[r#"
+const MIGRATIONS: &[&str] = &[
+    r#"
 CREATE TABLE settings (k TEXT PRIMARY KEY, v BLOB NOT NULL);
 CREATE TABLE otps (
     id INTEGER PRIMARY KEY,
@@ -118,7 +119,46 @@ CREATE TABLE audit (
     action TEXT NOT NULL,
     detail TEXT NOT NULL DEFAULT ''
 );
-"#];
+"#,
+    // 2: "contexts" are called "lockers" (foreign keys are rewritten by SQLite).
+    r#"
+ALTER TABLE contexts RENAME TO lockers;
+ALTER TABLE files RENAME COLUMN context_id TO locker_id;
+ALTER TABLE uploads RENAME COLUMN context_id TO locker_id;
+ALTER TABLE otps RENAME COLUMN context_id TO locker_id;
+ALTER TABLE sessions RENAME COLUMN context_id TO locker_id;
+ALTER TABLE audit RENAME COLUMN context_id TO locker_id;
+DROP INDEX contexts_owner;
+CREATE INDEX lockers_owner ON lockers(owner_email);
+DROP INDEX files_context;
+CREATE INDEX files_locker ON files(locker_id);
+"#,
+    // 3: shares may allow the recipient to upload files back (collaboration).
+    r#"
+ALTER TABLE lockers ADD COLUMN allow_upload INTEGER NOT NULL DEFAULT 0;
+"#,
+    // 4: more than one external party per locker; download limits per recipient.
+    r#"
+CREATE TABLE recipients (
+    locker_id TEXT NOT NULL REFERENCES lockers(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    notified_at INTEGER,
+    PRIMARY KEY (locker_id, email)
+);
+INSERT INTO recipients(locker_id, email, notified_at) SELECT id, recipient_email, notified_at FROM lockers;
+CREATE TABLE downloads (
+    file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    count INTEGER NOT NULL,
+    PRIMARY KEY (file_id, email)
+);
+-- Existing counts were all made by the single recipient (or the owner): attribute them to the recipient.
+INSERT INTO downloads(file_id, email, count)
+    SELECT f.id, l.recipient_email, f.download_count FROM files f JOIN lockers l ON l.id = f.locker_id WHERE f.download_count > 0;
+ALTER TABLE lockers DROP COLUMN recipient_email;
+ALTER TABLE lockers DROP COLUMN notified_at;
+"#,
+];
 
 pub fn now() -> i64 {
     chrono::Utc::now().timestamp()
@@ -174,12 +214,12 @@ impl Db {
         .await
     }
 
-    pub async fn audit(&self, actor: &str, context_id: Option<&str>, action: &str, detail: &str) {
-        let (a, c, ac, d) = (actor.to_string(), context_id.map(str::to_string), action.to_string(), detail.to_string());
+    pub async fn audit(&self, actor: &str, locker_id: Option<&str>, action: &str, detail: &str) {
+        let (a, c, ac, d) = (actor.to_string(), locker_id.map(str::to_string), action.to_string(), detail.to_string());
         let r = self
             .call(move |conn| {
                 conn.execute(
-                    "INSERT INTO audit(at, actor, context_id, action, detail) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    "INSERT INTO audit(at, actor, locker_id, action, detail) VALUES (?1, ?2, ?3, ?4, ?5)",
                     params![now(), a, c, ac, d],
                 )?;
                 Ok(())
@@ -188,17 +228,22 @@ impl Db {
         if let Err(e) = r {
             tracing::error!("audit log write failed: {e:#}");
         }
-        tracing::info!(actor, context = context_id.unwrap_or("-"), action, detail, "audit");
+        tracing::info!(actor, locker = locker_id.unwrap_or("-"), action, detail, "audit");
     }
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct Ctx {
+pub struct Recipient {
+    pub email: String,
+    pub notified_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Locker {
     pub id: String,
     pub code: String,
     pub kind: String,
     pub owner_email: String,
-    pub recipient_email: String,
     pub notify_email: Option<String>,
     pub lang: String,
     pub title: String,
@@ -219,42 +264,47 @@ pub struct Ctx {
     pub filename_regex: String,
     pub revoked: bool,
     pub owner_lang: String,
-    pub notified_at: Option<i64>,
+    /// Shares: the recipients may upload files into the locker too.
+    pub allow_upload: bool,
+    /// External parties (filled by `load_recipients`).
+    pub recipients: Vec<Recipient>,
 }
 
-pub const CTX_COLS: &str = "id, code, kind, owner_email, recipient_email, notify_email, lang, title, message, created_at, \
-    access_until, expires_at, e2e, key_check, key_delivery, max_files, quota_bytes, max_downloads, allow_download, \
-    allow_delete, allow_replace, allowed_extensions, filename_regex, revoked, owner_lang, notified_at";
+pub const LOCKER_COLS: &str = "id, code, kind, owner_email, notify_email, lang, title, message, created_at, access_until, \
+    expires_at, e2e, key_check, key_delivery, max_files, quota_bytes, max_downloads, allow_download, allow_delete, allow_replace, \
+    allowed_extensions, filename_regex, revoked, owner_lang, allow_upload";
+/// Number of columns in LOCKER_COLS (extra selected columns follow at this index).
+pub const LOCKER_NCOLS: usize = 25;
 
-impl Ctx {
+impl Locker {
     pub fn from_row(r: &Row) -> rusqlite::Result<Self> {
         Ok(Self {
             id: r.get(0)?,
             code: r.get(1)?,
             kind: r.get(2)?,
             owner_email: r.get(3)?,
-            recipient_email: r.get(4)?,
-            notify_email: r.get(5)?,
-            lang: r.get(6)?,
-            title: r.get(7)?,
-            message: r.get(8)?,
-            created_at: r.get(9)?,
-            access_until: r.get(10)?,
-            expires_at: r.get(11)?,
-            e2e: r.get(12)?,
-            key_check: r.get(13)?,
-            key_delivery: r.get(14)?,
-            max_files: r.get(15)?,
-            quota_bytes: r.get(16)?,
-            max_downloads: r.get(17)?,
-            allow_download: r.get(18)?,
-            allow_delete: r.get(19)?,
-            allow_replace: r.get(20)?,
-            allowed_extensions: r.get(21)?,
-            filename_regex: r.get(22)?,
-            revoked: r.get(23)?,
-            owner_lang: r.get(24)?,
-            notified_at: r.get(25)?,
+            notify_email: r.get(4)?,
+            lang: r.get(5)?,
+            title: r.get(6)?,
+            message: r.get(7)?,
+            created_at: r.get(8)?,
+            access_until: r.get(9)?,
+            expires_at: r.get(10)?,
+            e2e: r.get(11)?,
+            key_check: r.get(12)?,
+            key_delivery: r.get(13)?,
+            max_files: r.get(14)?,
+            quota_bytes: r.get(15)?,
+            max_downloads: r.get(16)?,
+            allow_download: r.get(17)?,
+            allow_delete: r.get(18)?,
+            allow_replace: r.get(19)?,
+            allowed_extensions: r.get(20)?,
+            filename_regex: r.get(21)?,
+            revoked: r.get(22)?,
+            owner_lang: r.get(23)?,
+            allow_upload: r.get(24)?,
+            recipients: Vec::new(),
         })
     }
 
@@ -267,8 +317,27 @@ impl Ctx {
         !self.revoked && now() < self.access_until && now() < self.expires_at
     }
 
+    pub fn load_recipients(&mut self, c: &Connection) -> rusqlite::Result<()> {
+        let mut st = c.prepare("SELECT email, notified_at FROM recipients WHERE locker_id = ?1 ORDER BY rowid")?;
+        self.recipients =
+            st.query_map([&self.id], |r| Ok(Recipient { email: r.get(0)?, notified_at: r.get(1)? }))?.collect::<Result<_, _>>()?;
+        Ok(())
+    }
+
+    pub fn is_recipient(&self, email: &str) -> bool {
+        self.recipients.iter().any(|r| r.email == email)
+    }
+
+    pub fn recipient_emails(&self) -> Vec<String> {
+        self.recipients.iter().map(|r| r.email.clone()).collect()
+    }
+
     pub fn by_code(c: &Connection, code: &str) -> rusqlite::Result<Option<Self>> {
-        c.query_row(&format!("SELECT {CTX_COLS} FROM contexts WHERE code = ?1"), [code], Self::from_row).optional()
+        let mut l = c.query_row(&format!("SELECT {LOCKER_COLS} FROM lockers WHERE code = ?1"), [code], Self::from_row).optional()?;
+        if let Some(l) = l.as_mut() {
+            l.load_recipients(c)?;
+        }
+        Ok(l)
     }
 
     pub fn notify_target(&self) -> &str {
@@ -279,7 +348,7 @@ impl Ctx {
 #[derive(Debug, Clone, Serialize)]
 pub struct FileRow {
     pub id: String,
-    pub context_id: String,
+    pub locker_id: String,
     pub name: String,
     pub size: i64,
     pub content_type: String,
@@ -297,14 +366,14 @@ pub struct FileRow {
     pub download_count: i64,
 }
 
-pub const FILE_COLS: &str = "id, context_id, name, size, content_type, sha256, e2e, e2e_salt, e2e_meta, e2e_chunk_size, \
+pub const FILE_COLS: &str = "id, locker_id, name, size, content_type, sha256, e2e, e2e_salt, e2e_meta, e2e_chunk_size, \
     blob_encrypted, uploaded_by, created_at, validation, validation_output, download_count";
 
 impl FileRow {
     pub fn from_row(r: &Row) -> rusqlite::Result<Self> {
         Ok(Self {
             id: r.get(0)?,
-            context_id: r.get(1)?,
+            locker_id: r.get(1)?,
             name: r.get(2)?,
             size: r.get(3)?,
             content_type: r.get(4)?,
@@ -322,9 +391,9 @@ impl FileRow {
         })
     }
 
-    pub fn list(c: &Connection, context_id: &str) -> rusqlite::Result<Vec<Self>> {
-        let mut st = c.prepare(&format!("SELECT {FILE_COLS} FROM files WHERE context_id = ?1 ORDER BY created_at, name"))?;
-        st.query_map([context_id], Self::from_row)?.collect()
+    pub fn list(c: &Connection, locker_id: &str) -> rusqlite::Result<Vec<Self>> {
+        let mut st = c.prepare(&format!("SELECT {FILE_COLS} FROM files WHERE locker_id = ?1 ORDER BY created_at, name"))?;
+        st.query_map([locker_id], Self::from_row)?.collect()
     }
 
     pub fn get(c: &Connection, id: &str) -> rusqlite::Result<Option<Self>> {
@@ -334,5 +403,39 @@ impl FileRow {
     /// Downloadable without the "unsafe" path.
     pub fn is_safe(&self) -> bool {
         matches!(self.validation.as_str(), "none" | "skipped_e2e" | "passed")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A database created by schema version 1 (with "contexts") upgrades in place.
+    #[test]
+    fn migrate_from_v1() {
+        let path = std::env::temp_dir().join(format!("koffer-migrate-{}.db", uuid::Uuid::new_v4()));
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(MIGRATIONS[0]).unwrap();
+            c.execute_batch(
+                "PRAGMA user_version = 1;
+                 INSERT INTO contexts(id, code, kind, owner_email, recipient_email, lang, created_at, access_until, expires_at, e2e,
+                     allowed_extensions, filename_regex) VALUES ('c1', 'AAAA-BBBB-CCCC-DDDD', 'share', 'a@x.org', 'b@y.org', 'en', 1, 2, 3, 0, '*', '');
+                 INSERT INTO files(id, context_id, name, size, sha256, e2e, blob_encrypted, uploaded_by, created_at, validation)
+                     VALUES ('f1', 'c1', 'x.txt', 1, 'aa', 0, 1, 'a@x.org', 1, 'none');",
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path, None).unwrap();
+        let c = db.conn.lock().unwrap();
+        assert_eq!(c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), MIGRATIONS.len() as i64);
+        let l = Locker::by_code(&c, "AAAA-BBBB-CCCC-DDDD").unwrap().unwrap();
+        assert_eq!(FileRow::list(&c, &l.id).unwrap().len(), 1);
+        assert_eq!(l.recipient_emails(), vec!["b@y.org".to_string()]);
+        // The foreign key follows the renamed table: deleting the locker cascades.
+        c.execute("DELETE FROM lockers WHERE id = 'c1'", []).unwrap();
+        assert_eq!(c.query_row("SELECT count(*) FROM files", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        drop(c);
+        std::fs::remove_file(&path).ok();
     }
 }

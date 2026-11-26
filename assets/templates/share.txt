@@ -8,7 +8,8 @@
 {{ t("email.enter_code_at", url=base_url) }}
 
 - {{ t("email.access_until", date=access_until) }}
-{% if max_downloads %}- {{ t("email.share.max_downloads", count=max_downloads) }}
+{% if allow_upload %}- {{ t("email.share.allow_upload", owner=owner) }}
+{% endif %}{% if max_downloads %}- {{ t("email.share.max_downloads", count=max_downloads) }}
 {% endif %}- {{ t("email.expires_at", date=expires_at) }}
 {% if e2e %}
 {% if key_in_link %}{{ t("email.e2e_key_in_link") }}{% else %}{{ t("email.e2e_key_manual", owner=owner) }}{% endif %}

@@ -6,7 +6,7 @@
 - E2E share: key offered at creation, upload encrypted in the browser,
   owner and recipient download/decrypt through the service worker to disk
 
-Usage: python3 tests/browser.py [path/to/ossfs] [path/to/firefox]
+Usage: python3 tests/browser.py [path/to/koffer] [path/to/firefox]
 """
 import base64
 import os
@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import smoke  # noqa: E402
 from bidi import Bidi  # noqa: E402
 
-BIN = sys.argv[1] if len(sys.argv) > 1 else "target/debug/ossfs"
+BIN = sys.argv[1] if len(sys.argv) > 1 else "target/debug/koffer"
 FIREFOX = sys.argv[2] if len(sys.argv) > 2 else "/Applications/Firefox.app/Contents/MacOS/firefox"
 smoke.BIN = BIN
 
@@ -66,12 +66,12 @@ def download_via_ui(b, dldir, name, data):
     return got
 
 
-def create(b, base, kind, recipient, e2e=False, manual=False):
+def create(b, base, kind, recipient, e2e=False, manual=False, shot=None):
     b.goto(f"{base}/app/new/{kind}")
-    b.wait("!!document.querySelector('form.form input[type=email]')")
+    b.wait("!!document.querySelector('form.form .chip-input input')")
     b.js(f"""(() => {{
       const f = document.querySelector('form.form');
-      const r = f.querySelector('input[type=email]'); r.value = {recipient!r}; r.dispatchEvent(new Event('change'));
+      const r = f.querySelector('.chip-input input'); r.value = {recipient!r}; r.dispatchEvent(new Event('blur'));
       const e2e = f.querySelectorAll('input[type=checkbox]')[0];
       if (e2e.checked !== {str(e2e).lower()}) e2e.click();
       if ({str(manual).lower()}) f.querySelector('input[value=manual]').click();
@@ -81,6 +81,8 @@ def create(b, base, kind, recipient, e2e=False, manual=False):
         smoke.check("not protected by DNSSEC" in b.js("document.querySelector('.subfield .banner-warn').textContent")
                     or "could not be checked" in b.js("document.querySelector('.subfield .banner-warn').textContent"),
                     "form warns that the key email is not DANE protected")
+    if shot:
+        b.screenshot(shot)
     b.js("document.querySelector('form.form').requestSubmit()")
     b.wait("location.pathname.startsWith('/c/')")
     return b.js("location.pathname.slice(3)")
@@ -100,7 +102,7 @@ def firefox_prefs(prof, dldir):
 
 
 def main():
-    tmp = tempfile.mkdtemp(prefix="ossfs-browser-")
+    tmp = tempfile.mkdtemp(prefix="koffer-browser-")
     with open(os.path.join(tmp, "master.key"), "w") as f:
         f.write(subprocess.check_output([BIN, "generate-key"]).decode())
     with open(os.path.join(tmp, "validate.sh"), "w") as f:
@@ -115,9 +117,10 @@ def main():
         print("login via UI")
         b.goto(srv.base + "/")
         b.wait("!!document.querySelector('#code')")
-        b.js("localStorage.setItem('ossfs.lang', 'en')")
+        b.js("localStorage.setItem('koffer.lang', 'en')")
         b.goto(srv.base + "/login")
         b.wait("!!document.querySelector('#email')")
+        b.screenshot(os.path.join(tmp, "login.png"))
         set_input(b, "#email", "alice@example.com")
         submit_visible_form(b)
         b.wait("!document.querySelector('#otp').closest('form').hidden")
@@ -143,8 +146,30 @@ def main():
         b.js("document.querySelectorAll('.flash').forEach(x => x.remove())")
         click_button(b, "Download")
         b.wait("[...document.querySelectorAll('.flash-error')].some(x => x.textContent.includes('failed'))", timeout=30)
-        time.sleep(2)
-        smoke.check(not os.path.exists(os.path.join(dldir, "report.bin")), f"corrupted download fails without leaving a file {os.listdir(dldir)}")
+        time.sleep(3)
+        # Firefox may leave its usual remains of an interrupted download (an empty placeholder under the
+        # final name plus a .part file), but never a completed file with (corrupted) content.
+        left = {f: os.path.getsize(os.path.join(dldir, f)) for f in os.listdir(dldir)}
+        smoke.check(left.get("report.bin", 0) == 0 and all(f == "report.bin" or f.endswith(".part") for f in left),
+                    f"corrupted download is never completed {left}")
+        for f in left:
+            os.remove(os.path.join(dldir, f))
+
+        print("multiple recipients")
+        mcode = create(b, srv.base, "share", "ann@partner.org, ben@partner.org", shot=os.path.join(tmp, "form.png"))
+        smoke.check(b.js("document.querySelector('h1').textContent") == "Locker shared with ann@partner.org, ben@partner.org",
+                    "two recipients from one comma separated entry")
+        b.js("document.querySelector('button[aria-label=Manage]').click()")
+        b.wait("document.querySelectorAll('dialog[open] .rlist li').length === 2")
+        b.js("""(() => { const i = document.querySelector('dialog[open] .add-row input'); i.value = 'cat@partner.org';
+                 [...document.querySelectorAll('dialog[open] button')].find(x => x.textContent === 'Add').click(); })()""")
+        b.wait("document.querySelectorAll('dialog[open] .rlist li').length === 3")
+        smoke.check("not notified yet" in b.js("document.querySelectorAll('dialog[open] .rlist li')[2].textContent"),
+                    "recipient added from the manage modal, not yet notified")
+        smoke.check(b.js("[...document.querySelectorAll('dialog[open] label')].filter(l => l.textContent === 'Maximum number of files' && l.offsetParent).length") == 0,
+                    "upload limits hidden while recipient uploads are off")
+        b.screenshot(os.path.join(tmp, "recipients.png"))
+        b.js("document.querySelector('dialog[open]').close()")
 
         print("e2e share")
         data = os.urandom(200_000)  # > 3 encrypted chunks of 64 KiB
@@ -154,11 +179,22 @@ def main():
         smoke.check(len(key) == 43, f"key offered to the sender at creation ({code})")
         smoke.check(b.js("[...document.querySelectorAll('.keyreveal button')].map(x => x.textContent).join('|')")
                     == "Copy key|Copy link with key|Download key file", "copy / link / key file actions offered")
+        smoke.check(not b.js("document.getElementById('app').textContent.includes('Loading')"), "no lingering Loading placeholder")
         upload_via_ui(b, "geheim.bin", data)
         got = download_via_ui(b, dldir, "geheim.bin", data)
         smoke.check(got == data, "owner: decrypted while streaming to disk")
 
-        click_button(b, "Send to recipient")
+        print("manage modal")
+        b.js("document.querySelector('button[aria-label=Manage]').click()")
+        b.wait("!!document.querySelector('dialog[open] form')")
+        b.screenshot(os.path.join(tmp, "manage.png"))
+        b.js("(() => { const f = document.querySelector('dialog[open] form'); f.querySelector('input[type=number]').value = 7; f.requestSubmit(); })()")
+        b.wait("!document.querySelector('dialog[open]') && [...document.querySelectorAll('.flash-ok')].some(x => x.textContent.includes('Saved.'))")
+        b.wait("[...document.querySelectorAll('.facts dd')].some(x => x.textContent === '7')")
+        smoke.check(True, "cogwheel opens the manage modal; saving closes it and updates the locker")
+        b.screenshot(os.path.join(tmp, "locker.png"))
+
+        click_button(b, "Send to recipients")
         b.wait("!!document.querySelector('dialog[open]')")
         smoke.check("may not be transferred securely" in b.js("document.querySelector('dialog').textContent"), "send asks for confirmation")
         click_button(b, "Send key by email anyway")
@@ -167,8 +203,8 @@ def main():
         smoke.check(f"#k={key}" in mail, "key-in-link delivery: link in the email carries the key")
 
         print("recipient")
-        b.js("fetch('/api/auth/logout', {method: 'POST', headers: {'X-OSSFS': '1'}})")
-        b.js("localStorage.clear(); localStorage.setItem('ossfs.lang', 'en')")  # a different device
+        b.js("fetch('/api/auth/logout', {method: 'POST', headers: {'X-Koffer': '1'}})")
+        b.js("localStorage.clear(); localStorage.setItem('koffer.lang', 'en')")  # a different device
         time.sleep(0.5)
         b.goto(f"{srv.base}/c/{code}#k={key}")
         b.wait("!!document.querySelector('input[type=email]')")

@@ -19,7 +19,7 @@ use crate::config::Config;
 use crate::crypto::{self, Keys};
 use crate::db::{Db, now};
 use crate::mail::{I18n, Mailer};
-use crate::{api_auth, api_ctx, api_files};
+use crate::{api_auth, api_files, api_locker};
 
 pub struct AppState {
     pub cfg: Config,
@@ -54,10 +54,10 @@ impl AppState {
         crypto::hmac_hex(&self.secret, &[purpose.as_bytes(), value.as_bytes()])
     }
     pub fn session_cookie(&self) -> &'static str {
-        if self.cfg.args.cookie_secure { "__Host-ossfs" } else { "ossfs" }
+        if self.cfg.args.cookie_secure { "__Host-koffer" } else { "koffer" }
     }
     pub fn guest_cookie(&self) -> &'static str {
-        if self.cfg.args.cookie_secure { "__Host-ossfs-guest" } else { "ossfs-guest" }
+        if self.cfg.args.cookie_secure { "__Host-koffer-guest" } else { "koffer-guest" }
     }
     pub fn cookie(&self, name: &str, value: &str, max_age: i64) -> HeaderValue {
         let secure = if self.cfg.args.cookie_secure { "; Secure" } else { "" };
@@ -180,7 +180,7 @@ async fn client_ip_mw(State(st): St, mut req: Request, next: Next) -> Response {
 #[derive(Debug, Clone)]
 pub enum Principal {
     User { email: String },
-    Guest { email: String, context_id: String, role: String },
+    Guest { email: String, locker_id: String, role: String },
 }
 
 pub fn get_cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -203,15 +203,15 @@ async fn session_lookup(st: &AppState, token: &str, kind: &'static str) -> ApiRe
         .db
         .call(move |c| {
             Ok(c.query_row(
-                "SELECT email, context_id, role FROM sessions WHERE token_hash = ?1 AND kind = ?2 AND expires_at > ?3",
+                "SELECT email, locker_id, role FROM sessions WHERE token_hash = ?1 AND kind = ?2 AND expires_at > ?3",
                 rusqlite::params![h, kind, now()],
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?)),
             )
             .ok())
         })
         .await?;
-    Ok(row.map(|(email, ctx, role)| match ctx {
-        Some(context_id) => Principal::Guest { email, context_id, role: role.unwrap_or_default() },
+    Ok(row.map(|(email, locker, role)| match locker {
+        Some(locker_id) => Principal::Guest { email, locker_id, role: role.unwrap_or_default() },
         None => Principal::User { email },
     }))
 }
@@ -235,17 +235,17 @@ pub async fn guest(st: &AppState, headers: &HeaderMap) -> ApiResult<Option<Princ
     session_lookup(st, tok, "guest").await
 }
 
-pub async fn create_session(st: &AppState, kind: &'static str, email: &str, context: Option<(&str, &str)>) -> ApiResult<(String, i64)> {
+pub async fn create_session(st: &AppState, kind: &'static str, email: &str, locker: Option<(&str, &str)>) -> ApiResult<(String, i64)> {
     let token = crypto::random_token();
     let h = st.hash("session", &token);
     let lifetime = st.cfg.args.session_lifetime.as_secs() as i64;
     let expires = now() + lifetime;
-    let (email, ctx, role) = (email.to_string(), context.map(|c| c.0.to_string()), context.map(|c| c.1.to_string()));
+    let (email, locker, role) = (email.to_string(), locker.map(|c| c.0.to_string()), locker.map(|c| c.1.to_string()));
     st.db
         .call(move |c| {
             c.execute(
-                "INSERT INTO sessions(token_hash, kind, email, context_id, role, created_at, expires_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-                rusqlite::params![h, kind, email, ctx, role, now(), expires],
+                "INSERT INTO sessions(token_hash, kind, email, locker_id, role, created_at, expires_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                rusqlite::params![h, kind, email, locker, role, now(), expires],
             )?;
             Ok(())
         })
@@ -257,7 +257,7 @@ pub async fn create_session(st: &AppState, kind: &'static str, email: &str, cont
 
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; \
     font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; \
-    base-uri 'none'; require-trusted-types-for 'script'; trusted-types ossfs-sw";
+    base-uri 'none'; require-trusted-types-for 'script'; trusted-types koffer-sw";
 
 async fn security_headers(State(st): St, req: Request, next: Next) -> Response {
     let is_api = req.uri().path().starts_with("/api/") || req.uri().path().starts_with("/dl/");
@@ -293,7 +293,7 @@ async fn security_headers(State(st): St, req: Request, next: Next) -> Response {
 async fn csrf_guard(req: Request, next: Next) -> Response {
     let m = req.method();
     if m != Method::GET && m != Method::HEAD && m != Method::OPTIONS {
-        let ok_header = req.headers().get("x-ossfs").is_some_and(|v| v == "1");
+        let ok_header = req.headers().get("x-koffer").is_some_and(|v| v == "1");
         let site_ok = req.headers().get("sec-fetch-site").and_then(|v| v.to_str().ok()).is_none_or(|v| v == "same-origin" || v == "none");
         if !ok_header || !site_ok {
             return err(StatusCode::FORBIDDEN, "csrf", "cross site request rejected").into_response();
@@ -387,12 +387,12 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/auth/verify", post(api_auth::verify_login))
         .route("/auth/logout", post(api_auth::logout))
         .route("/me", get(api_auth::me))
-        .route("/mail-security", get(api_ctx::mail_security))
-        .route("/contexts", get(api_ctx::list).post(api_ctx::create))
-        .route("/contexts/{code}", get(api_ctx::get_owned).patch(api_ctx::update).delete(api_ctx::delete))
-        .route("/contexts/{code}/notify", post(api_ctx::notify_recipient))
-        .route("/c/{code}", get(api_ctx::view))
-        .route("/c/{code}/open", post(api_auth::open_context))
+        .route("/mail-security", get(api_locker::mail_security))
+        .route("/lockers", get(api_locker::list).post(api_locker::create))
+        .route("/lockers/{code}", get(api_locker::get_owned).patch(api_locker::update).delete(api_locker::delete))
+        .route("/lockers/{code}/notify", post(api_locker::notify_recipient))
+        .route("/c/{code}", get(api_locker::view))
+        .route("/c/{code}/open", post(api_auth::open_locker))
         .route("/c/{code}/otp", post(api_auth::request_guest_otp))
         .route("/c/{code}/verify", post(api_auth::verify_guest_otp))
         .route("/c/{code}/uploads", post(api_files::create_upload))

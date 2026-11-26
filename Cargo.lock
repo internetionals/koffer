@@ -831,6 +831,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "koffer"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "clap",
+ "futures-util",
+ "getrandom 0.3.4",
+ "hex",
+ "hkdf",
+ "hmac",
+ "humantime",
+ "lettre",
+ "minijinja",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "shell-words",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1013,37 +1044,6 @@ dependencies = [
  "openssl-src",
  "pkg-config",
  "vcpkg",
-]
-
-[[package]]
-name = "ossfs"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "anyhow",
- "axum",
- "base64 0.22.1",
- "chrono",
- "clap",
- "futures-util",
- "getrandom 0.3.4",
- "hex",
- "hkdf",
- "hmac",
- "humantime",
- "lettre",
- "minijinja",
- "regex",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "shell-words",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "zeroize",
 ]
 
 [[package]]

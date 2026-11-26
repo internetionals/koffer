@@ -2,27 +2,27 @@
 # in the same namespace (pods labelled app.kubernetes.io/name=smtp) and an
 # ingress controller in namespace "ingress-nginx".
 #
-#   kubectl create secret generic ossfs-master-key --from-file=master.key=<(ossfs generate-key)
+#   kubectl create secret generic koffer-master-key --from-file=master.key=<(koffer generate-key)
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: ossfs
+  name: koffer
 data:
-  OSSFS_BASE_URL: https://files.example.com
-  OSSFS_ALLOWED_USERS: "*@example.com"
-  OSSFS_ALLOWED_RECIPIENTS: "*"
-  OSSFS_SMTP_HOST: smtp
-  OSSFS_SMTP_PORT: "587"
-  OSSFS_SMTP_TLS: none
-  OSSFS_SMTP_FROM: "Secure File Transfer <noreply@example.com>"
-  OSSFS_TRUST_PROXY: "true"
-  OSSFS_LOG_FORMAT: json
-  OSSFS_MASTER_KEY_FILE: /run/secrets/ossfs/master.key
+  KOFFER_BASE_URL: https://files.example.com
+  KOFFER_ALLOWED_USERS: "*@example.com"
+  KOFFER_ALLOWED_RECIPIENTS: "*"
+  KOFFER_SMTP_HOST: smtp
+  KOFFER_SMTP_PORT: "587"
+  KOFFER_SMTP_TLS: none
+  KOFFER_SMTP_FROM: "Koffer <noreply@example.com>"
+  KOFFER_TRUST_PROXY: "true"
+  KOFFER_LOG_FORMAT: json
+  KOFFER_MASTER_KEY_FILE: /run/secrets/koffer/master.key
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: ossfs-data
+  name: koffer-data
 spec:
   accessModes: [ReadWriteOnce]
   resources:
@@ -32,16 +32,16 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: ossfs
-  labels: {app.kubernetes.io/name: ossfs}
+  name: koffer
+  labels: {app.kubernetes.io/name: koffer}
 spec:
   replicas: 1            # SQLite: exactly one writer
   strategy: {type: Recreate}
   selector:
-    matchLabels: {app.kubernetes.io/name: ossfs}
+    matchLabels: {app.kubernetes.io/name: koffer}
   template:
     metadata:
-      labels: {app.kubernetes.io/name: ossfs}
+      labels: {app.kubernetes.io/name: koffer}
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -51,11 +51,11 @@ spec:
         fsGroup: 65532
         seccompProfile: {type: RuntimeDefault}
       containers:
-        - name: ossfs
-          image: registry.example.com/ossfs:latest
+        - name: koffer
+          image: registry.example.com/koffer:latest
           args: [serve]
           envFrom:
-            - configMapRef: {name: ossfs}
+            - configMapRef: {name: koffer}
           ports:
             - {name: http, containerPort: 8080}
           securityContext:
@@ -64,7 +64,7 @@ spec:
             capabilities: {drop: [ALL]}
           volumeMounts:
             - {name: data, mountPath: /data}
-            - {name: master-key, mountPath: /run/secrets/ossfs, readOnly: true}
+            - {name: master-key, mountPath: /run/secrets/koffer, readOnly: true}
           readinessProbe:
             httpGet: {path: /healthz, port: http}
           livenessProbe:
@@ -75,28 +75,28 @@ spec:
             limits: {memory: 512Mi}
       volumes:
         - name: data
-          persistentVolumeClaim: {claimName: ossfs-data}
+          persistentVolumeClaim: {claimName: koffer-data}
         - name: master-key
-          secret: {secretName: ossfs-master-key, defaultMode: 0400}
+          secret: {secretName: koffer-master-key, defaultMode: 0400}
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: ossfs
+  name: koffer
 spec:
-  selector: {app.kubernetes.io/name: ossfs}
+  selector: {app.kubernetes.io/name: koffer}
   ports:
     - {name: http, port: 8080, targetPort: http}
 ---
-# Only the ingress controller may reach ossfs; ossfs may only reach the SMTP
+# Only the ingress controller may reach koffer; koffer may only reach the SMTP
 # relay (and DNS to resolve it).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: ossfs
+  name: koffer
 spec:
   podSelector:
-    matchLabels: {app.kubernetes.io/name: ossfs}
+    matchLabels: {app.kubernetes.io/name: koffer}
   policyTypes: [Ingress, Egress]
   ingress:
     - from:
@@ -122,7 +122,7 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: ossfs
+  name: koffer
   annotations:
     nginx.ingress.kubernetes.io/proxy-body-size: 64m
     nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
@@ -130,7 +130,7 @@ spec:
   ingressClassName: nginx
   tls:
     - hosts: [files.example.com]
-      secretName: ossfs-tls
+      secretName: koffer-tls
   rules:
     - host: files.example.com
       http:
@@ -138,4 +138,4 @@ spec:
           - path: /
             pathType: Prefix
             backend:
-              service: {name: ossfs, port: {name: http}}
+              service: {name: koffer, port: {name: http}}

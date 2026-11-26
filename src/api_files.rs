@@ -17,9 +17,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::api_ctx::{Role, ctx_with_role, perms, remove_quiet, usage};
+use crate::api_locker::{Role, locker_with_role, perms, remove_quiet, usage};
 use crate::crypto::{self, BlobWriter};
-use crate::db::{Ctx, FileRow, now};
+use crate::db::{FileRow, Locker, now};
 use crate::policy::{ExtensionList, compile_user_regex, sanitize_filename};
 use crate::web::*;
 
@@ -37,9 +37,9 @@ pub struct NewUpload {
     e2e_salt: Option<String>,
 }
 
-fn check_name(st: &AppState, ctx: &Ctx, raw: &str) -> ApiResult<String> {
+fn check_name(st: &AppState, locker: &Locker, raw: &str) -> ApiResult<String> {
     let name = sanitize_filename(raw).ok_or_else(|| bad("invalid_filename", "invalid filename"))?;
-    if !st.cfg.ext_global.allows(&name) || !ExtensionList::parse(&ctx.allowed_extensions).allows(&name) {
+    if !st.cfg.ext_global.allows(&name) || !ExtensionList::parse(&locker.allowed_extensions).allows(&name) {
         return Err(bad("extension_not_allowed", "this file type is not allowed"));
     }
     if let Some(re) = &st.cfg.filename_regex_global
@@ -47,12 +47,17 @@ fn check_name(st: &AppState, ctx: &Ctx, raw: &str) -> ApiResult<String> {
     {
         return Err(bad("filename_not_allowed", "the filename does not match the required pattern"));
     }
-    if let Ok(Some(re)) = compile_user_regex(&ctx.filename_regex)
+    if let Ok(Some(re)) = compile_user_regex(&locker.filename_regex)
         && !re.is_match(&name)
     {
         return Err(bad("filename_not_allowed", "the filename does not match the required pattern"));
     }
     Ok(name)
+}
+
+/// Only the owner may delete or replace files uploaded by somebody else.
+fn may_modify(role: &Role, f: &FileRow) -> bool {
+    role.is_owner() || f.uploaded_by == role.email()
 }
 
 fn clean_content_type(s: &str) -> String {
@@ -66,9 +71,9 @@ fn clean_content_type(s: &str) -> String {
 
 pub async fn create_upload(st: St, headers: HeaderMap, Path(code): Path<String>, Json(inp): Json<NewUpload>) -> ApiResult<Response> {
     let st = st.0;
-    let (ctx, role) = ctx_with_role(&st, &headers, &code).await?;
-    let p = perms(&ctx, &role);
-    let name = check_name(&st, &ctx, &inp.name)?;
+    let (locker, role) = locker_with_role(&st, &headers, &code).await?;
+    let p = perms(&locker, &role);
+    let name = check_name(&st, &locker, &inp.name)?;
     let chunk = st.cfg.args.chunk_size;
     if inp.size < 0 || inp.size > st.cfg.args.max_file_size + (inp.size / chunk + 1) * E2E_TAG {
         return Err(bad("file_too_large", "file is too large"));
@@ -78,30 +83,36 @@ pub async fn create_upload(st: St, headers: HeaderMap, Path(code): Path<String>,
             if !p.replace {
                 return Err(forbidden());
             }
-            let (fid, cid) = (fid.clone(), ctx.id.clone());
+            let (fid, cid) = (fid.clone(), locker.id.clone());
             let f = st.db.call(move |c| Ok(FileRow::get(c, &fid)?)).await?;
-            Some(f.filter(|f| f.context_id == cid).ok_or_else(not_found)?)
+            let f = f.filter(|f| f.locker_id == cid).ok_or_else(not_found)?;
+            if !may_modify(&role, &f) {
+                return Err(forbidden());
+            }
+            Some(f)
         }
         None if p.upload => None,
         None => return Err(forbidden()),
     };
-    let (e2e_salt, content_type) = if ctx.e2e {
+    let (e2e_salt, content_type) = if locker.e2e {
         let salt = inp.e2e_salt.clone().filter(|s| URL_SAFE_NO_PAD.decode(s).is_ok_and(|b| b.len() == 16));
-        let salt = salt.ok_or_else(|| bad("e2e_required", "this context requires end-to-end encryption"))?;
+        let salt = salt.ok_or_else(|| bad("e2e_required", "this locker requires end-to-end encryption"))?;
         if inp.size < E2E_TAG {
             return Err(bad("invalid_size", "invalid encrypted size"));
         }
         (Some(salt), "application/octet-stream".to_string())
     } else {
         if inp.e2e_salt.is_some() {
-            return Err(bad("e2e_not_enabled", "this context is not end-to-end encrypted"));
+            return Err(bad("e2e_not_enabled", "this locker is not end-to-end encrypted"));
         }
         (None, clean_content_type(&inp.content_type))
     };
     let chunk_count = if inp.size == 0 { 1 } else { (inp.size + chunk - 1) / chunk };
     let id = Uuid::new_v4().to_string();
-    let (cid, uid, size) = (ctx.id.clone(), id.clone(), inp.size);
-    let (max_files, quota) = (ctx.max_files, ctx.quota_bytes);
+    let (cid, uid, size) = (locker.id.clone(), id.clone(), inp.size);
+    // Limits apply to what others put in the locker, not to the owner's own files.
+    let (max_files, quota) = if role.is_owner() { (None, None) } else { (locker.max_files, locker.quota_bytes) };
+    let owner = locker.owner_email.clone();
     let freed = replaced.as_ref().map(|f| f.size).unwrap_or(0);
     let is_replace = replaced.is_some();
     let uploader = role.email().to_string();
@@ -109,7 +120,7 @@ pub async fn create_upload(st: St, headers: HeaderMap, Path(code): Path<String>,
     st.db
         .call(move |c| {
             let tx = c.transaction()?;
-            let u = usage(&tx, &cid)?;
+            let u = usage(&tx, &cid, &owner)?;
             if let Some(m) = max_files
                 && !is_replace
                 && u.files >= m
@@ -123,7 +134,7 @@ pub async fn create_upload(st: St, headers: HeaderMap, Path(code): Path<String>,
             }
             let received = vec![0u8; (chunk_count as usize).div_ceil(8)];
             tx.execute(
-                "INSERT INTO uploads(id, context_id, name, size, content_type, chunk_size, chunk_count, received, e2e, e2e_salt,
+                "INSERT INTO uploads(id, locker_id, name, size, content_type, chunk_size, chunk_count, received, e2e, e2e_salt,
                     e2e_chunk_size, replaces, uploaded_by, created_at, updated_at)
                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?14)",
                 params![
@@ -151,7 +162,7 @@ pub async fn create_upload(st: St, headers: HeaderMap, Path(code): Path<String>,
 }
 
 struct UploadRow {
-    context_id: String,
+    locker_id: String,
     name: String,
     size: i64,
     content_type: String,
@@ -166,18 +177,18 @@ struct UploadRow {
 }
 
 /// Load an upload and check that the requester is still allowed to continue it.
-async fn load_upload(st: &Arc<AppState>, headers: &HeaderMap, id: &str) -> ApiResult<(UploadRow, Ctx, Role)> {
+async fn load_upload(st: &Arc<AppState>, headers: &HeaderMap, id: &str) -> ApiResult<(UploadRow, Locker, Role)> {
     let uid = id.to_string();
     let u = st
         .db
         .call(move |c| {
             Ok(c.query_row(
-                "SELECT context_id, name, size, content_type, chunk_size, chunk_count, received, e2e, e2e_salt, e2e_chunk_size,
+                "SELECT locker_id, name, size, content_type, chunk_size, chunk_count, received, e2e, e2e_salt, e2e_chunk_size,
                         replaces, uploaded_by FROM uploads WHERE id = ?1",
                 [uid],
                 |r| {
                     Ok(UploadRow {
-                        context_id: r.get(0)?,
+                        locker_id: r.get(0)?,
                         name: r.get(1)?,
                         size: r.get(2)?,
                         content_type: r.get(3)?,
@@ -196,18 +207,18 @@ async fn load_upload(st: &Arc<AppState>, headers: &HeaderMap, id: &str) -> ApiRe
         })
         .await?
         .ok_or_else(not_found)?;
-    let cid = u.context_id.clone();
+    let cid = u.locker_id.clone();
     let code: String = st
         .db
-        .call(move |c| Ok(c.query_row("SELECT code FROM contexts WHERE id=?1", [cid], |r| r.get(0)).optional()?))
+        .call(move |c| Ok(c.query_row("SELECT code FROM lockers WHERE id=?1", [cid], |r| r.get(0)).optional()?))
         .await?
         .ok_or_else(not_found)?;
-    let (ctx, role) = ctx_with_role(st, headers, &code).await?;
-    let p = perms(&ctx, &role);
+    let (locker, role) = locker_with_role(st, headers, &code).await?;
+    let p = perms(&locker, &role);
     if role.email() != u.uploaded_by || !(p.upload || (u.replaces.is_some() && p.replace)) {
         return Err(forbidden());
     }
-    Ok((u, ctx, role))
+    Ok((u, locker, role))
 }
 
 fn bit(b: &[u8], i: i64) -> bool {
@@ -216,7 +227,7 @@ fn bit(b: &[u8], i: i64) -> bool {
 
 pub async fn put_chunk(st: St, headers: HeaderMap, Path((id, index)): Path<(String, i64)>, body: Bytes) -> ApiResult<Response> {
     let st = st.0;
-    let (u, _ctx, _role) = load_upload(&st, &headers, &id).await?;
+    let (u, _locker, _role) = load_upload(&st, &headers, &id).await?;
     if index < 0 || index >= u.chunk_count {
         return Err(bad("invalid_chunk", "chunk index out of range"));
     }
@@ -259,7 +270,7 @@ pub struct Complete {
 
 pub async fn complete_upload(st: St, headers: HeaderMap, Path(id): Path<String>, Json(inp): Json<Complete>) -> ApiResult<Response> {
     let st = st.0;
-    let (u, ctx, role) = load_upload(&st, &headers, &id).await?;
+    let (u, locker, role) = load_upload(&st, &headers, &id).await?;
     if let Some(missing) = (0..u.chunk_count).find(|i| !bit(&u.received, *i)) {
         return Err(bad("incomplete", format!("chunk {missing} has not been received")));
     }
@@ -323,8 +334,8 @@ pub async fn complete_upload(st: St, headers: HeaderMap, Path(id): Path<String>,
         "none"
     };
     let fid = file_id.to_string();
-    let (uid, cid) = (id.clone(), u.context_id.clone());
-    let notify = ctx.is_invite() && !role.is_owner();
+    let (uid, cid) = (id.clone(), u.locker_id.clone());
+    let notify = !role.is_owner();
     let replaces = u.replaces.clone();
     let encrypted = key.is_some();
     let (name, ct, size, e2e, salt, ecs, by) =
@@ -336,7 +347,7 @@ pub async fn complete_upload(st: St, headers: HeaderMap, Path(id): Path<String>,
         .call(move |c| {
             let tx = c.transaction()?;
             tx.execute(
-                "INSERT INTO files(id, context_id, name, size, content_type, sha256, e2e, e2e_salt, e2e_meta, e2e_chunk_size,
+                "INSERT INTO files(id, locker_id, name, size, content_type, sha256, e2e, e2e_salt, e2e_meta, e2e_chunk_size,
                     blob_encrypted, uploaded_by, created_at, validation)
                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
                 params![fid2, cid, name, size, ct, digest2, e2e, salt, e2e_meta, ecs, encrypted, by, now(), validation],
@@ -344,12 +355,12 @@ pub async fn complete_upload(st: St, headers: HeaderMap, Path(id): Path<String>,
             tx.execute("DELETE FROM uploads WHERE id=?1", [&uid])?;
             let mut old = None;
             if let Some(r) = &replaces
-                && tx.execute("DELETE FROM files WHERE id=?1 AND context_id=?2", params![r, cid])? > 0
+                && tx.execute("DELETE FROM files WHERE id=?1 AND locker_id=?2", params![r, cid])? > 0
             {
                 old = Some(r.clone());
             }
             if notify {
-                tx.execute("UPDATE contexts SET notify_pending_since=?2 WHERE id=?1", params![cid, now()])?;
+                tx.execute("UPDATE lockers SET notify_pending_since=?2 WHERE id=?1", params![cid, now()])?;
             }
             tx.commit()?;
             Ok(old)
@@ -366,7 +377,7 @@ pub async fn complete_upload(st: St, headers: HeaderMap, Path(id): Path<String>,
     } else {
         remove_quiet(&part).await;
     }
-    st.db.audit(role.email(), Some(&ctx.id), "upload", &format!("file={fid} name={:?} size={} sha256={digest}", u.name, u.size)).await;
+    st.db.audit(role.email(), Some(&locker.id), "upload", &format!("file={fid} name={:?} size={} sha256={digest}", u.name, u.size)).await;
     Ok((StatusCode::CREATED, Json(json!({"id": fid, "sha256": digest, "validation": validation}))).into_response())
 }
 
@@ -378,23 +389,26 @@ pub async fn abort_upload(st: St, headers: HeaderMap, Path(id): Path<String>) ->
     Ok(Json(json!({"status": "aborted"})))
 }
 
-async fn load_file(st: &Arc<AppState>, ctx: &Ctx, file: &str) -> ApiResult<FileRow> {
-    let (fid, cid) = (file.to_string(), ctx.id.clone());
-    st.db.call(move |c| Ok(FileRow::get(c, &fid)?)).await?.filter(|f| f.context_id == cid).ok_or_else(not_found)
+async fn load_file(st: &Arc<AppState>, locker: &Locker, file: &str) -> ApiResult<FileRow> {
+    let (fid, cid) = (file.to_string(), locker.id.clone());
+    st.db.call(move |c| Ok(FileRow::get(c, &fid)?)).await?.filter(|f| f.locker_id == cid).ok_or_else(not_found)
 }
 
 pub async fn delete_file(st: St, headers: HeaderMap, Path((code, file)): Path<(String, String)>) -> ApiResult<Json<Value>> {
     let st = st.0;
-    let (ctx, role) = ctx_with_role(&st, &headers, &code).await?;
-    if !perms(&ctx, &role).delete {
+    let (locker, role) = locker_with_role(&st, &headers, &code).await?;
+    if !perms(&locker, &role).delete {
         return Err(forbidden());
     }
-    let f = load_file(&st, &ctx, &file).await?;
+    let f = load_file(&st, &locker, &file).await?;
+    if !may_modify(&role, &f) {
+        return Err(forbidden());
+    }
     let fid = f.id.clone();
     st.db.call(move |c| Ok(c.execute("DELETE FROM files WHERE id=?1", [fid])?)).await?;
     remove_quiet(&st.blob_path(&f.id)).await;
     remove_quiet(&st.validate_path(&f.id)).await;
-    st.db.audit(role.email(), Some(&ctx.id), "delete_file", &format!("file={} name={:?}", f.id, f.name)).await;
+    st.db.audit(role.email(), Some(&locker.id), "delete_file", &format!("file={} name={:?}", f.id, f.name)).await;
     Ok(Json(json!({"status": "deleted"})))
 }
 
@@ -413,11 +427,11 @@ pub async fn ticket(
     Json(inp): Json<TicketReq>,
 ) -> ApiResult<Json<Value>> {
     let st = st.0;
-    let (ctx, role) = ctx_with_role(&st, &headers, &code).await?;
-    if !perms(&ctx, &role).download {
+    let (locker, role) = locker_with_role(&st, &headers, &code).await?;
+    if !perms(&locker, &role).download {
         return Err(forbidden());
     }
-    let f = load_file(&st, &ctx, &file).await?;
+    let f = load_file(&st, &locker, &file).await?;
     let unsafe_dl = !f.is_safe();
     if unsafe_dl {
         if !inp.unsafe_dl {
@@ -429,23 +443,29 @@ pub async fn ticket(
     }
     let token = crypto::random_token();
     let h = st.hash("ticket", &token);
+    // The limit applies per recipient and file; owner downloads are not limited.
     let counted = !role.is_owner();
-    let (fid, max) = (f.id.clone(), ctx.max_downloads);
+    let (fid, max, who) = (f.id.clone(), locker.max_downloads, role.email().to_string());
     let ok = st
         .db
         .call(move |c| {
             let tx = c.transaction()?;
             if counted {
-                let n = tx.execute(
-                    "UPDATE files SET download_count = download_count + 1 WHERE id=?1 AND (?2 IS NULL OR download_count < ?2)",
-                    params![fid, max],
-                )?;
-                if n == 0 {
+                let done: i64 = tx
+                    .query_row("SELECT count FROM downloads WHERE file_id=?1 AND email=?2", params![fid, who], |r| r.get(0))
+                    .optional()?
+                    .unwrap_or(0);
+                if max.is_some_and(|m| done >= m) {
                     return Ok(false);
                 }
-            } else {
-                tx.execute("UPDATE files SET download_count = download_count + 1 WHERE id=?1", [&fid])?;
+                tx.execute(
+                    "INSERT INTO downloads(file_id, email, count) VALUES (?1, ?2, 1)
+                     ON CONFLICT(file_id, email) DO UPDATE SET count = count + 1",
+                    params![fid, who],
+                )?;
             }
+            // Total, shown to the owner.
+            tx.execute("UPDATE files SET download_count = download_count + 1 WHERE id=?1", [&fid])?;
             tx.execute(
                 "INSERT INTO download_tickets(token_hash, file_id, unsafe_dl, expires_at) VALUES (?1,?2,?3,?4)",
                 params![h, fid, unsafe_dl, now() + TICKET_LIFETIME],
@@ -460,7 +480,7 @@ pub async fn ticket(
     st.db
         .audit(
             role.email(),
-            Some(&ctx.id),
+            Some(&locker.id),
             if unsafe_dl { "download_unsafe" } else { "download" },
             &format!("file={} name={:?}", f.id, f.name),
         )
@@ -511,7 +531,7 @@ pub async fn download(st: St, headers: HeaderMap, Path(token): Path<String>) -> 
             let r: Option<(String, bool)> = c
                 .query_row(
                     "SELECT t.file_id, t.unsafe_dl FROM download_tickets t JOIN files f ON f.id = t.file_id
-                     JOIN contexts x ON x.id = f.context_id WHERE t.token_hash=?1 AND t.expires_at > ?2 AND x.expires_at > ?2",
+                     JOIN lockers x ON x.id = f.locker_id WHERE t.token_hash=?1 AND t.expires_at > ?2 AND x.expires_at > ?2",
                     params![h, now()],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )

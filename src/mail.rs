@@ -194,7 +194,7 @@ impl Mailer {
         );
         env.set_keep_trailing_newline(true);
 
-        let from: Mailbox = cfg.args.smtp_from.parse().context("invalid OSSFS_SMTP_FROM")?;
+        let from: Mailbox = cfg.args.smtp_from.parse().context("invalid KOFFER_SMTP_FROM")?;
         let transport = match &cfg.args.smtp_host {
             None => {
                 tracing::warn!("no SMTP host configured: emails are written to the log only");

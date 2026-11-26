@@ -10,9 +10,9 @@ use tokio::io::AsyncReadExt;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
-use crate::api_ctx::{fmt_size, fmt_time, purge_context, remove_quiet};
+use crate::api_locker::{fmt_size, fmt_time, purge_locker, remove_quiet};
 use crate::crypto;
-use crate::db::{CTX_COLS, Ctx, FileRow, now};
+use crate::db::{FileRow, LOCKER_COLS, Locker, now};
 use crate::web::AppState;
 
 const MAX_OUTPUT: usize = 4096;
@@ -108,7 +108,7 @@ async fn validate_one(st: &Arc<AppState>, id: &str) -> Result<()> {
             )?)
         })
         .await?;
-    st.db.audit("system", Some(&file.context_id), &format!("validation_{status}"), &format!("file={id}")).await;
+    st.db.audit("system", Some(&file.locker_id), &format!("validation_{status}"), &format!("file={id}")).await;
     Ok(())
 }
 
@@ -173,11 +173,11 @@ async fn cleanup(st: &Arc<AppState>) -> Result<()> {
     let expired: Vec<String> = st
         .db
         .call(|c| {
-            Ok(c.prepare("SELECT id FROM contexts WHERE expires_at <= ?1")?.query_map([now()], |r| r.get(0))?.collect::<Result<_, _>>()?)
+            Ok(c.prepare("SELECT id FROM lockers WHERE expires_at <= ?1")?.query_map([now()], |r| r.get(0))?.collect::<Result<_, _>>()?)
         })
         .await?;
     for id in expired {
-        purge_context(st, &id).await?;
+        purge_locker(st, &id).await?;
         st.db.audit("system", Some(&id), "expired", "").await;
     }
     let stale_before = now() - st.cfg.args.stale_upload_age.as_secs() as i64;
@@ -226,29 +226,41 @@ pub async fn sweep_tmp(st: &Arc<AppState>) -> Result<()> {
     Ok(())
 }
 
+/// The distinct uploaders of a batch, e.g. "a@x.org, b@y.org".
+fn uploaders(files: &[FileRow]) -> String {
+    let mut u: Vec<&str> = files.iter().map(|f| f.uploaded_by.as_str()).collect();
+    u.dedup();
+    u.sort();
+    u.dedup();
+    u.join(", ")
+}
+
 async fn send_upload_notifications(st: &Arc<AppState>) -> Result<()> {
     let due = now() - st.cfg.args.notify_delay.as_secs() as i64;
     let items = st
         .db
         .call(move |c| {
-            let ctxs: Vec<Ctx> = c
-                .prepare(&format!("SELECT {CTX_COLS} FROM contexts WHERE notify_pending_since IS NOT NULL AND notify_pending_since <= ?1"))?
-                .query_map([due], Ctx::from_row)?
+            let lockers: Vec<Locker> = c
+                .prepare(&format!(
+                    "SELECT {LOCKER_COLS} FROM lockers WHERE notify_pending_since IS NOT NULL AND notify_pending_since <= ?1"
+                ))?
+                .query_map([due], Locker::from_row)?
                 .collect::<Result<_, _>>()?;
             let mut out = Vec::new();
-            for ctx in ctxs {
+            for locker in lockers {
                 let pending: Vec<String> = c
-                    .prepare("SELECT id FROM files WHERE context_id=?1 AND notified=0")?
-                    .query_map([&ctx.id], |r| r.get(0))?
+                    // The owner is not notified about their own uploads (collaborative shares).
+                    .prepare("SELECT id FROM files WHERE locker_id=?1 AND notified=0 AND uploaded_by != ?2")?
+                    .query_map(params![locker.id, locker.owner_email], |r| r.get(0))?
                     .collect::<Result<_, _>>()?;
-                let files: Vec<FileRow> = FileRow::list(c, &ctx.id)?.into_iter().filter(|f| pending.contains(&f.id)).collect();
-                out.push((ctx, files));
+                let files: Vec<FileRow> = FileRow::list(c, &locker.id)?.into_iter().filter(|f| pending.contains(&f.id)).collect();
+                out.push((locker, files));
             }
             Ok(out)
         })
         .await?;
-    for (ctx, files) in items {
-        let lang = ctx.owner_lang.clone();
+    for (locker, files) in items {
+        let lang = locker.owner_lang.clone();
         let list: Vec<_> = files
             .iter()
             .map(|f| {
@@ -259,22 +271,22 @@ async fn send_upload_notifications(st: &Arc<AppState>) -> Result<()> {
                 json!({"name": f.name, "size": fmt_size(f.size), "validation": v})
             })
             .collect();
-        let id = ctx.id.clone();
+        let id = locker.id.clone();
         let ids: Vec<String> = files.iter().map(|f| f.id.clone()).collect();
         if !list.is_empty() {
             let vars = json!({
-                "uploader": ctx.recipient_email, "files": list, "code": ctx.code,
-                "link": format!("{}/c/{}", st.cfg.base_url, ctx.code), "expires_at": fmt_time(ctx.expires_at),
+                "uploader": uploaders(&files), "files": list, "code": locker.code,
+                "link": format!("{}/c/{}", st.cfg.base_url, locker.code), "expires_at": fmt_time(locker.expires_at),
             });
-            if let Err(e) = st.mailer.send(ctx.notify_target(), "uploaded", &lang, vars).await {
-                tracing::error!("upload notification for {}: {e:#}", ctx.id);
+            if let Err(e) = st.mailer.send(locker.notify_target(), "uploaded", &lang, vars).await {
+                tracing::error!("upload notification for {}: {e:#}", locker.id);
                 continue; // retried on the next run
             }
         }
         st.db
             .call(move |c| {
                 let tx = c.transaction()?;
-                tx.execute("UPDATE contexts SET notify_pending_since=NULL WHERE id=?1", [&id])?;
+                tx.execute("UPDATE lockers SET notify_pending_since=NULL WHERE id=?1", [&id])?;
                 for f in &ids {
                     tx.execute("UPDATE files SET notified=1 WHERE id=?1", [f])?;
                 }

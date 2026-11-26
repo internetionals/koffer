@@ -1,8 +1,8 @@
-// ossfs web client. No dependencies; the DOM is only ever built with
+// koffer web client. No dependencies; the DOM is only ever built with
 // createElement/textContent so the strict CSP + Trusted Types policy holds.
 'use strict';
 (() => {
-  const { Sha256, sha256Hex, b64u, unb64u, E2E } = self.OssfsCrypto;
+  const { Sha256, sha256Hex, b64u, unb64u, E2E } = self.KofferCrypto;
 
   // ------------------------------------------------------------------ helpers
   const $app = () => document.getElementById('app');
@@ -24,6 +24,22 @@
     return el;
   }
   const clear = (el) => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
+  // Icons from Feather (https://feathericons.com, MIT licensed), built as SVG DOM nodes.
+  const ICONS = {
+    settings: [['circle', { cx: 12, cy: 12, r: 3 }], ['path', { d: 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z' }]],
+    copy: [['rect', { x: 9, y: 9, width: 13, height: 13, rx: 2, ry: 2 }], ['path', { d: 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1' }]],
+    check: [['polyline', { points: '20 6 9 17 4 12' }]],
+    'log-in': [['path', { d: 'M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4' }], ['polyline', { points: '10 17 15 12 10 7' }], ['line', { x1: 15, y1: 12, x2: 3, y2: 12 }]],
+    'log-out': [['path', { d: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4' }], ['polyline', { points: '16 17 21 12 16 7' }], ['line', { x1: 21, y1: 12, x2: 9, y2: 12 }]],
+  };
+  function icon(name, size = 18) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const el = (tag, attrs) => { const e = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
+    const svg = el('svg', { viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': 2,
+      'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', class: 'icon' });
+    for (const [tag, attrs] of ICONS[name]) svg.append(el(tag, attrs));
+    return svg;
+  }
 
   // ------------------------------------------------------------------ i18n
   let strings = {}; let lang = 'en'; let cfg = { languages: ['en'], site_name: '' };
@@ -37,7 +53,7 @@
     if (!r.ok) throw new Error('lang');
     strings = await r.json(); lang = l;
     document.documentElement.lang = l;
-    localStorage.setItem('ossfs.lang', l);
+    localStorage.setItem('koffer.lang', l);
   }
   const fmtDate = (ts) => new Date(ts * 1000).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short' });
   function fmtSize(b) {
@@ -52,7 +68,7 @@
   // ------------------------------------------------------------------ API
   class ApiError extends Error { constructor(status, code, msg) { super(msg); this.status = status; this.code = code; } }
   async function api(method, path, body) {
-    const opt = { method, headers: { 'X-OSSFS': '1' }, credentials: 'same-origin' };
+    const opt = { method, headers: { 'X-Koffer': '1' }, credentials: 'same-origin' };
     if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
     const r = await fetch('/api' + path, opt);
     const data = r.status === 204 ? {} : await r.json().catch(() => ({}));
@@ -67,9 +83,9 @@
   }
 
   const keyStore = {
-    get: (code) => localStorage.getItem('ossfs.key.' + code),
-    set: (code, k) => localStorage.setItem('ossfs.key.' + code, k),
-    del: (code) => localStorage.removeItem('ossfs.key.' + code),
+    get: (code) => localStorage.getItem('koffer.key.' + code),
+    set: (code, k) => localStorage.setItem('koffer.key.' + code, k),
+    del: (code) => localStorage.removeItem('koffer.key.' + code),
   };
   function parseKeyInput(s) {
     s = s.trim();
@@ -100,11 +116,13 @@
     }, cfg.languages.map((l) => h('option', { value: l, selected: l === lang }, t('lang.' + l) === 'lang.' + l ? l : t('lang.' + l))));
     const right = h('div', { class: 'header-right' }, langSel);
     if (me) {
-      right.append(link('/app', t('nav.transfers'), 'btn btn-ghost'),
+      right.append(link('/app', t('nav.lockers'), 'btn btn-ghost'),
         h('span', { class: 'who', title: me.email }, me.email),
-        h('button', { class: 'btn btn-ghost', onclick: logout }, t('nav.logout')));
+        h('button', { class: 'btn btn-ghost btn-icon', onclick: logout, title: t('nav.logout'), 'aria-label': t('nav.logout') }, icon('log-out', 20)));
     } else {
-      right.append(link('/login', t('nav.login'), 'btn btn-primary'));
+      const login = link('/login', icon('log-in', 20), 'btn btn-primary btn-icon');
+      login.title = t('nav.login'); login.setAttribute('aria-label', t('nav.login'));
+      right.append(login);
     }
     header.append(link('/', [h('img', { src: '/theme/logo', alt: '', class: 'logo' }), h('span', { class: 'site' }, cfg.site_name)], 'brand'), right);
     document.title = cfg.site_name;
@@ -149,7 +167,7 @@
   // ------------------------------------------------------------------ login
   function login() {
     if (me) { nav('/app'); return; }
-    const email = h('input', { type: 'email', required: true, autocomplete: 'email', id: 'email', value: localStorage.getItem('ossfs.email') || '' });
+    const email = h('input', { type: 'email', required: true, autocomplete: 'email', id: 'email', value: localStorage.getItem('koffer.email') || '' });
     const code = h('input', { required: true, autocomplete: 'one-time-code', inputmode: 'numeric', id: 'otp', maxlength: 12, class: 'otp' });
     const step2 = h('form', {
       class: 'card narrow', hidden: true, onsubmit: async (e) => {
@@ -160,7 +178,7 @@
         } catch (err) { flash(errText(err)); code.select(); }
       },
     }, h('h2', {}, t('login.code_title')), h('p', { class: 'muted' }, t('login.code_sent')),
-    h('label', { for: 'otp' }, t('login.code')), code,
+    field(t('login.code'), code),
     h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', type: 'submit' }, t('login.verify'))));
     const step1 = h('form', {
       class: 'card narrow', onsubmit: async (e) => {
@@ -168,12 +186,12 @@
         const btn = e.submitter; if (btn) btn.disabled = true;
         try {
           await api('POST', '/auth/request', { email: email.value, lang });
-          localStorage.setItem('ossfs.email', email.value);
+          localStorage.setItem('koffer.email', email.value);
           step1.hidden = true; step2.hidden = false; code.focus();
         } catch (err) { flash(errText(err)); } finally { if (btn) btn.disabled = false; }
       },
     }, h('h2', {}, t('login.title')), h('p', { class: 'muted' }, t('login.intro')),
-    h('label', { for: 'email' }, t('login.email')), email,
+    field(t('login.email'), email),
     h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', type: 'submit' }, t('login.send'))));
     page(step1, step2);
     email.focus();
@@ -187,17 +205,17 @@
       h('div', { class: 'actions' }, link('/app/new/share', t('dash.new_share'), 'btn btn-primary'), link('/app/new/invite', t('dash.new_invite'), 'btn'))),
     list);
     try {
-      const { contexts } = await api('GET', '/contexts');
+      const { lockers } = await api('GET', '/lockers');
       clear(list);
-      if (!contexts.length) { list.append(h('p', { class: 'muted' }, t('dash.empty'))); return; }
+      if (!lockers.length) { list.append(h('p', { class: 'muted' }, t('dash.empty'))); return; }
       list.append(h('table', { class: 'table' },
         h('thead', {}, h('tr', {}, [t('dash.col_kind'), t('dash.col_recipient'), t('dash.col_code'), t('dash.col_files'), t('dash.col_access'), t('dash.col_expires')].map((x) => h('th', {}, x)))),
-        h('tbody', {}, contexts.map((c) => h('tr', { class: 'clickable', onclick: () => nav('/c/' + c.code) },
-          h('td', {}, h('span', { class: 'badge badge-' + c.kind }, t('kind.' + c.kind)), c.e2e ? h('span', { class: 'badge badge-e2e', title: t('ctx.e2e') }, 'E2E') : null),
-          h('td', {}, c.title ? h('div', { class: 'strong' }, c.title) : null, c.recipient_email),
+        h('tbody', {}, lockers.map((c) => h('tr', { class: 'clickable', onclick: () => nav('/c/' + c.code) },
+          h('td', {}, h('span', { class: 'badge badge-' + c.kind }, t('kind.' + c.kind)), c.e2e ? h('span', { class: 'badge badge-e2e', title: t('locker.e2e') }, 'E2E') : null),
+          h('td', {}, c.title ? h('div', { class: 'strong' }, c.title) : null, recipientSummary(c.recipients)),
           h('td', { class: 'mono' }, link('/c/' + c.code, c.code)),
           h('td', {}, `${c.file_count} · ${fmtSize(c.bytes)}`),
-          h('td', {}, c.revoked ? h('span', { class: 'badge badge-bad' }, t('ctx.revoked')) : (c.access_open ? fmtDate(c.access_until) : h('span', { class: 'badge' }, t('ctx.closed')))),
+          h('td', {}, c.revoked ? h('span', { class: 'badge badge-bad' }, t('locker.revoked')) : (c.access_open ? fmtDate(c.access_until) : h('span', { class: 'badge' }, t('locker.closed')))),
           h('td', {}, fmtDate(c.expires_at)))))));
     } catch (e) { flash(errText(e)); }
   }
@@ -220,13 +238,25 @@
     return h('div', { class: 'banner ' + (m.ok ? 'banner-ok' : 'banner-warn') },
       m.ok ? null : h('div', { class: 'strong' }, t('dane.warn_title')), m.text, m.ok ? null : h('div', { class: 'small' }, t('dane.advice')));
   }
+  // Transport security of key emails to several recipients: one OK line, or a warning listing the
+  // recipients whose delivery is not verified secure.
+  async function mailSecSummary(emails) {
+    const vs = await Promise.all(emails.map(mailSecurity));
+    const bad = emails.map((e, i) => [e, vs[i]]).filter(([, v]) => !mailSecText(v).ok);
+    if (!bad.length) return { ok: true, el: emails.length === 1 ? mailSecBox(vs[0]) : h('div', { class: 'banner banner-ok' }, t('dane.all_secure')) };
+    return {
+      ok: false,
+      el: h('div', { class: 'banner banner-warn' }, h('div', { class: 'strong' }, t('dane.warn_title')),
+        h('ul', { class: 'dane-list' }, bad.map(([e, v]) => h('li', {}, h('span', { class: 'strong' }, e + ': '), mailSecText(v).text))),
+        h('div', { class: 'small' }, t('dane.advice'))),
+    };
+  }
   // Ask the owner to confirm sending a key by email although the transport is not verified secure.
-  function confirmInsecureKeyMail(email) {
+  function confirmInsecureKeyMail(emails) {
     return new Promise(async (resolve) => {
-      const v = await mailSecurity(email);
+      const sum = await mailSecSummary(emails);
       const dlg = h('dialog', { class: 'dialog' },
-        h('h2', { class: 'danger' }, t('dane.warn_title')),
-        h('p', {}, mailSecText(v).text), h('p', {}, t('dane.advice')),
+        h('h2', { class: 'danger' }, t('dane.warn_title')), sum.el,
         h('div', { class: 'actions' },
           h('button', { class: 'btn', onclick: () => { dlg.close(); resolve(false); } }, t('common.cancel')),
           h('button', { class: 'btn btn-danger', onclick: () => { dlg.close(); resolve(true); } }, t('dane.send_anyway'))));
@@ -236,12 +266,53 @@
     });
   }
   // Run fn(accept); if the server refuses because of an unverified key email, ask and retry.
-  async function withKeyMailConfirm(email, fn) {
+  async function withKeyMailConfirm(emails, fn) {
     try { return await fn(false); } catch (e) {
       if (!(e instanceof ApiError) || e.code !== 'insecure_key_delivery') throw e;
-      if (!(await confirmInsecureKeyMail(email))) return undefined;
+      if (!(await confirmInsecureKeyMail(emails))) return undefined;
       return fn(true);
     }
+  }
+
+  // ------------------------------------------------------------------ recipients
+  const emailsOf = (view) => (view.recipients || []).map((x) => x.email);
+  function recipientSummary(emails) {
+    return emails.length <= 2 ? emails.join(', ') : t('locker.n_recipients', { first: emails[0], n: emails.length - 1 });
+  }
+  // Multiple email addresses as removable chips. Enter, comma, semicolon, space or leaving the
+  // field adds what was typed; pasting a list works too. Fires 'change' on the wrapper.
+  function recipientsInput() {
+    const list = [];
+    const chips = h('span', { class: 'chips' });
+    const input = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', inputmode: 'email', placeholder: t('form.recipients_placeholder') });
+    const wrap = h('div', { class: 'chip-input', onclick: () => input.focus() }, chips, input);
+    const changed = () => wrap.dispatchEvent(new Event('change'));
+    function render() {
+      clear(chips).append(...list.map((e) => h('span', { class: 'chip' }, e,
+        h('button', { type: 'button', class: 'chip-x', 'aria-label': t('owner.remove') + ' ' + e,
+          onclick: (ev) => { ev.stopPropagation(); list.splice(list.indexOf(e), 1); render(); changed(); } }, '×'))));
+    }
+    function commit() {
+      const parts = input.value.split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+      const bad = [];
+      for (const x of parts) {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x)) bad.push(x);
+        else if (!list.includes(x)) list.push(x);
+      }
+      input.value = bad.join(', ');
+      input.setCustomValidity(bad.length ? t('error.invalid_email') : '');
+      render();
+      if (parts.length > bad.length) changed();
+    }
+    input.addEventListener('keydown', (e) => {
+      if (['Enter', ',', ';', ' '].includes(e.key)) { e.preventDefault(); commit(); }
+      else if (e.key === 'Backspace' && !input.value && list.length) { list.pop(); render(); changed(); }
+    });
+    input.addEventListener('blur', commit);
+    input.addEventListener('paste', () => setTimeout(commit));
+    wrap.emails = () => { commit(); return [...list]; };
+    wrap.input = input;
+    return wrap;
   }
 
   // ------------------------------------------------------------------ create form
@@ -264,11 +335,11 @@
     return wrap;
   }
 
-  function ctxForm(kind) {
+  function lockerForm(kind) {
     if (!me) { nav('/login'); return; }
     const p = me.policy;
     const n = now();
-    const recipient = h('input', { type: 'email', required: true, autocomplete: 'off' });
+    const recipient = recipientsInput();
     const rlang = h('select', {}, cfg.languages.map((l) => h('option', { value: l, selected: l === lang }, t('lang.' + l))));
     const title = h('input', { maxlength: 200 });
     const message = h('textarea', { rows: 4, maxlength: 4000 });
@@ -290,14 +361,15 @@
     // Inform the owner (as soon as possible) how securely the key email would travel.
     async function updateSec() {
       clear(secBox); ackBox.hidden = true; ack.checked = false; secVerdict = null;
-      if (!e2e.checked || !kdEmail.checked || !recipient.checkValidity() || !recipient.value) return;
-      const email = recipient.value.trim().toLowerCase();
+      const emails = recipient.emails();
+      if (!e2e.checked || !kdEmail.checked || !emails.length) return;
+      const key = emails.join(',');
       secBox.append(h('div', { class: 'hint' }, t('dane.checking')));
-      const v = await mailSecurity(email);
-      if (recipient.value.trim().toLowerCase() !== email) return;
-      secVerdict = v;
-      clear(secBox).append(mailSecBox(v));
-      ackBox.hidden = !!(v && v.status !== 'unverified') || kind !== 'invite';
+      const sum = await mailSecSummary(emails);
+      if (recipient.emails().join(',') !== key) return;
+      secVerdict = sum;
+      clear(secBox).append(sum.el);
+      ackBox.hidden = sum.ok || kind !== 'invite';
     }
     e2e.addEventListener('change', () => { kdBox.hidden = !e2e.checked; updateSec(); });
     kdEmail.addEventListener('change', updateSec);
@@ -306,6 +378,12 @@
     const allowDl = h('input', { type: 'checkbox' });
     const allowDel = h('input', { type: 'checkbox' });
     const allowRep = h('input', { type: 'checkbox' });
+    // Shares: let the recipient upload files back into the same locker.
+    const allowUp = h('input', { type: 'checkbox' });
+    const upLimits = h('div', { class: 'subfield', hidden: true },
+      field(t('form.max_files'), maxFiles, t('form.max', { v: p.invite_max_max_files })),
+      field(t('form.quota'), quota, t('form.max', { v: fmtSize(p.invite_max_quota) })));
+    allowUp.addEventListener('change', () => { upLimits.hidden = !allowUp.checked; });
     const notify = h('input', { type: 'email', placeholder: me.email });
     const exts = h('input', { value: p.extensions_default === '*' ? '' : p.extensions_default, placeholder: t('form.ext_any') });
     const regex = h('input', { value: p.filename_regex_default, class: 'mono' });
@@ -320,12 +398,13 @@
         const btn = e.submitter; if (btn) btn.disabled = true;
         try {
           const body = {
-            kind, recipient_email: recipient.value, lang: rlang.value, owner_lang: lang, title: title.value, message: message.value,
+            kind, recipients: recipient.emails(), lang: rlang.value, owner_lang: lang, title: title.value, message: message.value,
             access_until: Math.min(fromLocalInput(access.value), now() + p.access_max),
             expires_at: Math.min(fromLocalInput(expires.value), now() + p.retention_max),
             e2e: e2e.checked, allowed_extensions: exts.value.trim() || '*', filename_regex: regex.value,
             send: isInvite,
           };
+          if (!body.recipients.length) { flash(t('form.recipients_required')); recipient.input.focus(); return; }
           let key = null;
           if (e2e.checked) {
             key = E2E.newKey();
@@ -339,37 +418,38 @@
           body.accept_insecure_key_delivery = ack.checked;
           if (isInvite) {
             Object.assign(body, { max_files: Number(maxFiles.value), quota_bytes: quota.bytes(), allow_download: allowDl.checked, allow_delete: allowDel.checked, allow_replace: allowRep.checked, notify_email: notify.value });
+          } else if (allowUp.checked) {
+            Object.assign(body, { allow_upload: true, max_files: Number(maxFiles.value), quota_bytes: quota.bytes() });
           }
           body.max_downloads = Number(maxDl.value);
-          const ctx = await withKeyMailConfirm(body.recipient_email, (accept) =>
-            api('POST', '/contexts', { ...body, accept_insecure_key_delivery: body.accept_insecure_key_delivery || accept }));
-          if (!ctx) return;
-          if (key) keyStore.set(ctx.code, key);
-          sessionStorage.setItem('ossfs.created', ctx.code);
-          nav('/c/' + ctx.code);
+          const locker = await withKeyMailConfirm(body.recipients, (accept) =>
+            api('POST', '/lockers', { ...body, accept_insecure_key_delivery: body.accept_insecure_key_delivery || accept }));
+          if (!locker) return;
+          if (key) keyStore.set(locker.code, key);
+          sessionStorage.setItem('koffer.created', locker.code);
+          nav('/c/' + locker.code);
         } catch (err) { flash(errText(err)); } finally { if (btn) btn.disabled = false; }
       },
     },
     h('h1', {}, t(isInvite ? 'form.invite_title' : 'form.share_title')),
     h('p', { class: 'muted' }, t(isInvite ? 'form.invite_intro' : 'form.share_intro')),
     h('div', { class: 'grid2' },
-      field(t('form.recipient'), recipient, isInvite ? t('form.recipient_invite_hint') : null),
+      field(t('form.recipients'), recipient, t(isInvite ? 'form.recipient_invite_hint' : 'form.recipients_hint')),
       field(t('form.recipient_lang'), rlang)),
     field(t('form.title_field'), title),
     field(t('form.message'), message),
     h('div', { class: 'grid2' },
       field(t('form.access_until'), access, t('form.max', { v: fmtDate(n + p.access_max) })),
       field(t('form.expires_at'), expires, t('form.max', { v: fmtDate(n + p.retention_max) }))),
-    h('div', { class: 'grid2' },
-      field(t('form.max_downloads'), maxDl, t(isInvite ? 'form.max_downloads_invite_hint' : 'form.max_downloads_hint') + ' ' + t('form.max', { v: p.downloads_max })),
-      isInvite ? field(t('form.quota'), quota, t('form.max', { v: fmtSize(p.invite_max_quota) })) : null),
+    isInvite ? field(t('form.quota'), quota, t('form.max', { v: fmtSize(p.invite_max_quota) })) : null,
     check(t('form.e2e'), e2e, t('form.e2e_hint')), kdBox,
     h('details', { class: 'advanced' }, h('summary', {}, t('form.advanced')),
+      field(t('form.max_downloads'), maxDl, t(isInvite ? 'form.max_downloads_invite_hint' : 'form.max_downloads_hint') + ' ' + t('form.max', { v: p.downloads_max })),
       isInvite ? [
         field(t('form.max_files'), maxFiles, t('form.max', { v: p.invite_max_max_files })),
         check(t('form.allow_download'), allowDl), check(t('form.allow_delete'), allowDel), check(t('form.allow_replace'), allowRep),
         field(t('form.notify'), notify, t('form.notify_hint')),
-      ] : null,
+      ] : [check(t('form.allow_upload'), allowUp, t('form.allow_upload_hint')), upLimits],
       field(t('form.extensions'), exts, t('form.extensions_hint')),
       field(t('form.regex'), regex, t('form.regex_hint')),
       globalHints.length ? h('div', { class: 'hint' }, globalHints.join(' ')) : null),
@@ -377,11 +457,11 @@
       link('/app', t('common.cancel'), 'btn btn-ghost'),
       h('button', { class: 'btn btn-primary', type: 'submit' }, t(isInvite ? 'form.create_invite' : 'form.create_share'))));
     page(form);
-    recipient.focus();
+    recipient.input.focus();
   }
 
-  // ------------------------------------------------------------------ context page
-  async function contextPage(code) {
+  // ------------------------------------------------------------------ locker page
+  async function lockerPage(code) {
     const m = location.hash.match(/[#&]k=([A-Za-z0-9_-]{43})/);
     if (m) {
       keyStore.set(code, m[1]);
@@ -393,11 +473,11 @@
     try {
       view = await api('POST', `/c/${encodeURIComponent(code)}/open`, {});
     } catch (e) {
-      clear(box).append(h('div', { class: 'card narrow center' }, h('h2', {}, t('ctx.not_found')), h('p', { class: 'muted' }, t('ctx.not_found_hint')), link('/', t('common.back'), 'btn')));
+      clear(box).append(h('div', { class: 'card narrow center' }, h('h2', {}, t('locker.not_found')), h('p', { class: 'muted' }, t('locker.not_found_hint')), link('/', t('common.back'), 'btn')));
       return;
     }
     if (view.verify) { verifyGuest(box, view.code); return; }
-    renderContext(box, view);
+    renderLocker(clear(box), view);
   }
 
   function verifyGuest(box, code) {
@@ -408,7 +488,7 @@
         e.preventDefault();
         try {
           const view = await api('POST', `/c/${code}/verify`, { email: email.value, code: otp.value });
-          clear(box); renderContext(box, view);
+          clear(box); renderLocker(box, view);
         } catch (err) { flash(errText(err)); otp.select(); }
       },
     }, h('h2', {}, t('login.code_title')), h('p', { class: 'muted' }, t('verify.code_sent')), field(t('login.code'), otp),
@@ -430,16 +510,25 @@
   async function refresh(box, code) {
     try {
       const view = await api('GET', `/c/${encodeURIComponent(code)}`);
-      clear(box); renderContext(box, view);
+      clear(box); renderLocker(box, view);
     } catch (e) { flash(errText(e)); }
   }
 
+  // Copy button: icon only (labelled for assistive technology), or icon + text when a label is given.
   function copyBtn(text, label) {
-    return h('button', {
-      class: 'btn btn-small', type: 'button', onclick: async () => {
-        try { await navigator.clipboard.writeText(text); flash(t('common.copied'), 'ok'); } catch { flash(t('common.copy_failed')); }
+    const ico = h('span', { class: 'icon-slot' }, icon('copy', 16));
+    const btn = h('button', {
+      class: 'btn btn-small' + (label ? '' : ' btn-icon'), type: 'button', title: label || t('common.copy'), 'aria-label': label || t('common.copy'),
+      onclick: async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          clear(ico).append(icon('check', 16));
+          setTimeout(() => clear(ico).append(icon('copy', 16)), 1500);
+          flash(t('common.copied'), 'ok');
+        } catch { flash(t('common.copy_failed')); }
       },
-    }, label || t('common.copy'));
+    }, ico, label || null);
+    return btn;
   }
 
   function validationBadge(f, view) {
@@ -448,34 +537,36 @@
     return f.validation === 'none' ? null : h('span', { class: 'badge ' + (cls || ''), title: f.validation_output || '' }, t('val.' + f.validation));
   }
 
-  function renderContext(box, view) {
+  function renderLocker(box, view) {
     const code = view.code;
     const isOwner = view.role === 'owner';
     const key = view.e2e ? keyStore.get(code) : null;
     const state = { key, keyOk: false };
     const header = isOwner
-      ? t(view.kind === 'invite' ? 'ctx.owner_invite_title' : 'ctx.owner_share_title', { email: view.recipient_email })
-      : t(view.kind === 'invite' ? 'ctx.guest_invite_title' : 'ctx.guest_share_title', { owner: view.owner_email });
+      ? t(view.kind === 'invite' ? 'locker.owner_invite_title' : 'locker.owner_share_title', { email: recipientSummary(emailsOf(view)) })
+      : t(view.kind === 'invite' ? 'locker.guest_invite_title' : 'locker.guest_share_title', { owner: view.owner_email });
 
     const top = h('div', { class: 'card' },
       h('div', { class: 'toolbar' },
         h('div', {}, h('h1', {}, view.title || header), view.title ? h('p', { class: 'muted' }, header) : null),
-        h('div', { class: 'codebox' }, h('span', { class: 'muted small' }, t('ctx.code')), h('span', { class: 'mono strong' }, code), copyBtn(code))),
+        h('div', { class: 'codebox' }, h('span', { class: 'muted small' }, t('locker.code')), h('span', { class: 'mono strong' }, code), copyBtn(code),
+          isOwner ? h('button', { class: 'btn btn-icon', type: 'button', title: t('owner.title'), 'aria-label': t('owner.title'),
+            onclick: () => openManage(box, view, state) }, icon('settings')) : null)),
       view.message ? h('blockquote', { class: 'message' }, view.message) : null,
       h('dl', { class: 'facts' },
-        h('dt', {}, t('ctx.access_until')), h('dd', {}, fmtDate(view.access_until), !view.access_open ? h('span', { class: 'badge badge-bad' }, view.revoked ? t('ctx.revoked') : t('ctx.closed')) : null),
-        h('dt', {}, t('ctx.expires_at')), h('dd', {}, fmtDate(view.expires_at)),
-        view.kind === 'invite' ? [
-          h('dt', {}, t('ctx.files')), h('dd', {}, `${view.limits.used_files} / ${view.limits.max_files}`),
-          h('dt', {}, t('ctx.quota')), h('dd', {}, `${fmtSize(view.limits.used_bytes)} / ${fmtSize(view.limits.quota_bytes)}`),
+        h('dt', {}, t('locker.access_until')), h('dd', {}, fmtDate(view.access_until), !view.access_open ? h('span', { class: 'badge badge-bad' }, view.revoked ? t('locker.revoked') : t('locker.closed')) : null),
+        h('dt', {}, t('locker.expires_at')), h('dd', {}, fmtDate(view.expires_at)),
+        view.kind === 'invite' || view.allow_upload ? [
+          h('dt', {}, t(view.kind === 'invite' ? 'locker.files' : 'locker.uploads')), h('dd', {}, `${view.limits.used_files} / ${view.limits.max_files}`),
+          h('dt', {}, t('locker.quota')), h('dd', {}, `${fmtSize(view.limits.used_bytes)} / ${fmtSize(view.limits.quota_bytes)}`),
         ] : null,
-        view.kind === 'share' || view.perms.download ? [h('dt', {}, t('ctx.max_downloads')), h('dd', {}, String(view.limits.max_downloads))] : null,
-        view.e2e ? [h('dt', {}, t('ctx.encryption')), h('dd', {}, h('span', { class: 'badge badge-e2e' }, t('ctx.e2e')))] : null));
+        view.kind === 'share' || view.perms.download ? [h('dt', {}, t('locker.max_downloads')), h('dd', {}, String(view.limits.max_downloads))] : null,
+        view.e2e ? [h('dt', {}, t('locker.encryption')), h('dd', {}, h('span', { class: 'badge badge-e2e' }, t('locker.e2e')))] : null));
 
     const banners = h('div', {});
-    if (view.e2e && view.validation_enabled) banners.append(h('div', { class: 'banner banner-warn' }, t('ctx.e2e_not_validated')));
+    if (view.e2e && view.validation_enabled) banners.append(h('div', { class: 'banner banner-warn' }, t('locker.e2e_not_validated')));
 
-    // Key handling for end-to-end encrypted contexts.
+    // Key handling for end-to-end encrypted lockers.
     const keyCard = h('div', {});
     async function setupKey() {
       clear(keyCard);
@@ -487,9 +578,9 @@
         const parts = [h('span', { class: 'badge badge-ok' }, t('key.loaded'))];
         if (isOwner) {
           const keyLink = `${location.origin}/c/${code}#k=${state.key}`;
-          const keyFile = () => saveBlob(new Blob([t('key.file', { code, key: state.key, link: keyLink, site: cfg.site_name, recipient: view.recipient_email })],
+          const keyFile = () => saveBlob(new Blob([t('key.file', { code, key: state.key, link: keyLink, site: cfg.site_name, recipient: emailsOf(view).join(', ') })],
             { type: 'text/plain' }), `key-${code}.txt`);
-          const justCreated = sessionStorage.getItem('ossfs.created') === code;
+          const justCreated = sessionStorage.getItem('koffer.created') === code;
           const reveal = h('div', { class: 'keyreveal', hidden: !justCreated },
             justCreated ? h('h3', {}, t('key.created_title')) : null,
             h('p', {}, t('key.owner_hint')),
@@ -538,7 +629,8 @@
       const re = [view.limits.filename_regex, view.limits.filename_regex_global].filter((x) => x);
       if (re.length) rules.push(t('up.regex', { re: re.join('  &  ') }));
       rules.push(t('up.max_size', { size: fmtSize(view.limits.max_file_size) }));
-      uploadCard.append(h('div', { class: 'card' }, h('h2', {}, t('up.title')), input, drop,
+      uploadCard.append(h('div', { class: 'card' }, h('h2', {}, t('up.title')),
+        view.kind === 'share' && !isOwner ? h('p', { class: 'muted' }, t('up.reply_hint', { owner: view.owner_email })) : null, input, drop,
         h('div', { class: 'hint' }, rules.join(' · ')), queue));
     }
 
@@ -560,14 +652,15 @@
             }
             if (f.downloads_left !== undefined && !isOwner) actions.append(h('div', { class: 'hint' }, t('files.downloads_left', { n: f.downloads_left })));
           }
-          if (view.perms.replace && (!view.e2e || state.keyOk)) {
+          const mine = isOwner || f.uploaded_by === view.email;  // only the owner may touch others' files
+          if (view.perms.replace && mine && (!view.e2e || state.keyOk)) {
             const inp = h('input', { type: 'file', class: 'visually-hidden' });
             inp.addEventListener('change', () => {
               if (inp.files[0]) uploadFiles(view, state, [inp.files[0]], uploadCard.querySelector('.queue') || filesCard, () => refresh(box, code), f.id);
             });
             actions.append(h('label', { class: 'btn btn-small' }, t('files.replace'), inp));
           }
-          if (view.perms.delete) {
+          if (view.perms.delete && mine) {
             actions.append(h('button', {
               class: 'btn btn-small btn-ghost', onclick: async () => {
                 if (!confirm(t('files.confirm_delete', { name: f.name }))) return;
@@ -576,13 +669,13 @@
             }, t('files.delete')));
           }
           return h('tr', {}, nameCell, h('td', { class: 'nowrap' }, fmtSize(f.e2e ? e2ePlainSize(f) : f.size)),
-            h('td', { class: 'nowrap' }, fmtDate(f.created_at), isOwner && view.kind === 'invite' ? h('div', { class: 'hint' }, f.uploaded_by) : null),
+            h('td', { class: 'nowrap' }, fmtDate(f.created_at), (isOwner && view.kind === 'invite') || view.allow_upload ? h('div', { class: 'hint' }, f.uploaded_by) : null),
             h('td', {}, validationBadge(f, view)), actions);
         }))));
     }
 
     box.append(top, banners, keyCard, uploadCard, filesCard);
-    if (isOwner) box.append(ownerPanel(box, view, state));
+    if (isOwner && view.pending_recipients.length) box.append(pendingSend(box, view, state));
     setupKey();
     // Poll while validation is in progress.
     if (view.files.some((f) => f.validation === 'pending' || f.validation === 'running')) {
@@ -596,7 +689,63 @@
     return f.size - n * E2E.TAG;
   }
 
-  function ownerPanel(box, view, state) {
+  // Email the locker to recipients: the given ones, or (by default) those not notified yet.
+  async function sendToRecipients(box, view, state, onError, targets) {
+    if (view.e2e && view.key_delivery === 'email' && !state.keyOk) { onError(t('owner.key_needed')); return false; }
+    const to = targets || (view.pending_recipients.length ? view.pending_recipients : emailsOf(view));
+    try {
+      const r = await withKeyMailConfirm(to, (accept) => api('POST', `/lockers/${view.code}/notify`,
+        { key: view.e2e && view.key_delivery === 'email' ? state.key : null, recipients: to, accept_insecure_key_delivery: accept }));
+      if (!r) return false;
+      flash(t('owner.sent', { email: to.join(', ') }), 'ok'); sessionStorage.removeItem('koffer.created'); refresh(box, view.code);
+      return true;
+    } catch (err) { onError(errText(err)); return false; }
+  }
+
+  function keyMailStatus(view, emails) {
+    const line = h('div', { class: 'notify-sec' });
+    if (view.e2e && view.key_delivery === 'email' && view.access_open && emails.length) mailSecSummary(emails).then((x) => line.append(x.el));
+    return line;
+  }
+
+  // Shown on the page while recipients have not been notified: the required next step.
+  function pendingSend(box, view, state) {
+    const all = view.pending_recipients.length === view.recipients.length;
+    const text = all ? t(view.kind === 'share' ? 'owner.not_sent_share' : 'owner.not_sent')
+      : t('owner.pending_some', { list: view.pending_recipients.join(', ') });
+    return h('div', { class: 'card owner' },
+      h('div', { class: 'notify-block' },
+        h('p', { class: 'banner banner-info' }, text),
+        h('button', { class: 'btn btn-primary', onclick: () => sendToRecipients(box, view, state, (m) => flash(m)), disabled: !view.access_open }, t('owner.send'))),
+      keyMailStatus(view, view.pending_recipients));
+  }
+
+  // Management of a locker, in a modal behind the cogwheel.
+  function openManage(box, view, state) {
+    const errBox = h('div', { role: 'alert' });
+    const content = h('div', {});
+    const ui = {
+      error: (m) => clear(errBox).append(h('div', { class: 'flash flash-error' }, m)),
+      close: () => dlg.close(),
+      // Re-render the modal (and the page) after an immediate change such as adding a recipient.
+      reload: async () => {
+        try {
+          view = await api('GET', `/lockers/${view.code}`);
+          clear(errBox); clear(content).append(managePanel(box, view, state, ui)); refresh(box, view.code);
+        } catch (e) { ui.error(errText(e)); }
+      },
+    };
+    content.append(managePanel(box, view, state, ui));
+    const dlg = h('dialog', { class: 'dialog dialog-wide', 'aria-labelledby': 'manage-title' },
+      h('div', { class: 'dialog-head' }, h('h2', { id: 'manage-title' }, t('owner.title')),
+        h('button', { class: 'btn btn-ghost', type: 'button', 'aria-label': t('common.close'), onclick: ui.close }, '×')),
+      errBox, content);
+    dlg.addEventListener('close', () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+  }
+
+  function managePanel(box, view, state, ui) {
     const p = me ? me.policy : null;
     const code = view.code;
     const n = now();
@@ -604,9 +753,13 @@
     const expires = h('input', { type: 'datetime-local', value: toLocalInput(view.expires_at), min: toLocalInput(n) });
     if (p) { access.max = toLocalInput(n + p.access_max); expires.max = toLocalInput(n + p.retention_max); }
     const maxDl = h('input', { type: 'number', min: 1, value: view.limits.max_downloads || 1, class: 'num' });
-    const maxFiles = h('input', { type: 'number', min: 1, value: view.limits.max_files || 1, class: 'num' });
-    const quota = sizeInput(view.limits.quota_bytes || 1024 ** 3, p ? p.invite_max_quota : Number.MAX_SAFE_INTEGER);
+    const maxFiles = h('input', { type: 'number', min: 1, value: view.limits.max_files || (p ? p.invite_default_max_files : 10), class: 'num' });
+    const quota = sizeInput(view.limits.quota_bytes || (p ? p.invite_default_quota : 1024 ** 3), p ? p.invite_max_quota : Number.MAX_SAFE_INTEGER);
     const revoked = h('input', { type: 'checkbox', checked: view.revoked });
+    const allowUp = h('input', { type: 'checkbox', checked: view.allow_upload });
+    const limitsBox = h('div', { class: 'grid2', hidden: view.kind === 'share' && !view.allow_upload },
+      field(t('form.max_files'), maxFiles), field(t('form.quota'), quota));
+    allowUp.addEventListener('change', () => { limitsBox.hidden = !allowUp.checked; });
     const sendMail = h('input', { type: 'checkbox' });
     async function save(e) {
       e.preventDefault();
@@ -614,49 +767,59 @@
         access_until: fromLocalInput(access.value), expires_at: fromLocalInput(expires.value), revoked: revoked.checked,
       };
       if (p) { body.access_until = Math.min(body.access_until, now() + p.access_max); body.expires_at = Math.min(body.expires_at, now() + p.retention_max); }
-      if (view.kind === 'invite') { body.max_files = Number(maxFiles.value); body.quota_bytes = quota.bytes(); }
+      if (view.kind === 'share') body.allow_upload = allowUp.checked;
+      if (view.kind === 'invite' || allowUp.checked) { body.max_files = Number(maxFiles.value); body.quota_bytes = quota.bytes(); }
       body.max_downloads = Number(maxDl.value);
       if (sendMail.checked) { body.send = true; if (view.e2e && view.key_delivery === 'email') body.key = state.key; }
       try {
-        const r = await withKeyMailConfirm(view.recipient_email, (accept) => api('PATCH', `/contexts/${code}`, { ...body, accept_insecure_key_delivery: accept }));
-        if (r) { flash(t('owner.saved'), 'ok'); refresh(box, code); }
-      } catch (err) { flash(errText(err)); }
+        const r = await withKeyMailConfirm(emailsOf(view), (accept) => api('PATCH', `/lockers/${code}`, { ...body, accept_insecure_key_delivery: accept }));
+        if (r) { ui.close(); flash(t('owner.saved'), 'ok'); refresh(box, code); }
+      } catch (err) { ui.error(errText(err)); }
     }
-    async function notify() {
-      if (view.e2e && view.key_delivery === 'email' && !state.keyOk) { flash(t('owner.key_needed')); return; }
-      try {
-        const r = await withKeyMailConfirm(view.recipient_email, (accept) => api('POST', `/contexts/${code}/notify`,
-          { key: view.e2e && view.key_delivery === 'email' ? state.key : null, accept_insecure_key_delivery: accept }));
-        if (!r) return;
-        flash(t('owner.sent', { email: view.recipient_email }), 'ok'); sessionStorage.removeItem('ossfs.created'); refresh(box, code);
-      } catch (err) { flash(errText(err)); }
+    const adder = recipientsInput();
+    async function addRecipients() {
+      const add = adder.emails();
+      if (!add.length) return;
+      try { await api('PATCH', `/lockers/${code}`, { add_recipients: add }); ui.reload(); } catch (err) { ui.error(errText(err)); }
     }
-    const secLine = h('div', { class: 'notify-sec' });
-    if (view.e2e && view.key_delivery === 'email' && view.access_open) {
-      mailSecurity(view.recipient_email).then((v) => secLine.append(mailSecBox(v)));
-    }
-    const notifyBlock = h('div', { class: 'notify-block' },
-      view.notified_at ? h('p', { class: 'muted' }, t('owner.notified_at', { date: fmtDate(view.notified_at) }))
-        : h('p', { class: 'banner banner-info' }, t(view.kind === 'share' ? 'owner.not_sent_share' : 'owner.not_sent')),
-      h('button', { class: 'btn ' + (view.notified_at ? '' : 'btn-primary'), onclick: notify, disabled: !view.access_open }, t(view.notified_at ? 'owner.resend' : 'owner.send')));
-    return h('div', { class: 'card owner' },
-      h('h2', {}, t('owner.title')),
-      notifyBlock, secLine,
+    const recipientsBox = h('div', { class: 'recipients' },
+      h('h3', {}, t('owner.recipients_title')),
+      h('ul', { class: 'rlist' }, view.recipients.map((x) => h('li', {},
+        h('div', {}, h('div', { class: 'strong break' }, x.email),
+          h('div', { class: 'muted small' }, x.notified_at ? t('owner.notified_on', { date: fmtDate(x.notified_at) }) : t('owner.not_notified'))),
+        h('div', { class: 'rl-actions' },
+          h('button', {
+            class: 'btn btn-small', type: 'button', disabled: !view.access_open,
+            onclick: async () => { if (await sendToRecipients(box, view, state, ui.error, [x.email])) ui.reload(); },
+          }, t(x.notified_at ? 'owner.resend' : 'owner.send_one')),
+          view.recipients.length > 1 ? h('button', {
+            class: 'btn btn-small btn-ghost', type: 'button',
+            onclick: async () => {
+              if (!confirm(t('owner.confirm_remove', { email: x.email }))) return;
+              try { await api('PATCH', `/lockers/${code}`, { remove_recipients: [x.email] }); ui.reload(); } catch (err) { ui.error(errText(err)); }
+            },
+          }, t('owner.remove')) : null)))),
+      h('div', { class: 'add-row' }, adder, h('button', { class: 'btn', type: 'button', onclick: addRecipients }, t('owner.add'))),
+      h('div', { class: 'hint' }, t('owner.add_hint')),
+      view.notify_email ? h('p', { class: 'hint' }, t('owner.notify_target', { email: view.notify_email })) : null);
+    return h('div', { class: 'owner' },
+      recipientsBox,
+      keyMailStatus(view, emailsOf(view)),
       h('form', { class: 'form', onsubmit: save },
         h('div', { class: 'grid2' }, field(t('form.access_until'), access), field(t('form.expires_at'), expires)),
         field(t('form.max_downloads'), maxDl, t('owner.downloads_hint')),
-        view.kind === 'invite' ? h('div', { class: 'grid2' }, field(t('form.max_files'), maxFiles), field(t('form.quota'), quota)) : null,
+        view.kind === 'share' ? check(t('form.allow_upload'), allowUp, t('form.allow_upload_hint')) : null,
+        limitsBox,
         check(t('owner.revoke'), revoked),
         check(t('owner.send_after_save'), sendMail),
-        h('div', { class: 'actions' },
-          h('button', { class: 'btn btn-primary', type: 'submit' }, t('owner.save')),
+        h('div', { class: 'actions spread' },
           h('button', {
             class: 'btn btn-danger', type: 'button', onclick: async () => {
               if (!confirm(t('owner.confirm_delete'))) return;
-              try { await api('DELETE', `/contexts/${code}`); keyStore.del(code); nav('/app'); } catch (err) { flash(errText(err)); }
+              try { await api('DELETE', `/lockers/${code}`); keyStore.del(code); ui.close(); nav('/app'); } catch (err) { ui.error(errText(err)); }
             },
-          }, t('owner.delete')))),
-      view.recipient_email ? h('p', { class: 'hint' }, t('owner.recipient', { email: view.recipient_email }), view.notify_email ? ' · ' + t('owner.notify_target', { email: view.notify_email }) : '') : null);
+          }, t('owner.delete')),
+          h('button', { class: 'btn btn-primary', type: 'submit' }, t('owner.save')))));
   }
 
   // ------------------------------------------------------------------ uploads
@@ -695,7 +858,7 @@
     let salt = null; let fileKey = null;
     if (e2e) {
       salt = crypto.getRandomValues(new Uint8Array(16));
-      fileKey = await E2E.derive(state.key, salt, 'ossfs-e2e-file-v1');
+      fileKey = await E2E.derive(state.key, salt, 'koffer-e2e-file-v1');
     }
     const up = await api('POST', `/c/${view.code}/uploads`, {
       name: file.name, size: storedSize, content_type: e2e ? '' : (file.type || ''), replaces: replaces || null, e2e_salt: salt ? b64u(salt) : null,
@@ -709,7 +872,7 @@
       for (let attempt = 0; ; attempt++) {
         if (ctl.aborted) throw new Error('aborted');
         try {
-          const r = await fetch(`/api/uploads/${up.id}/chunks/${i}`, { method: 'PUT', headers: { 'X-OSSFS': '1', 'X-Chunk-Sha256': sum, 'Content-Type': 'application/octet-stream' }, body });
+          const r = await fetch(`/api/uploads/${up.id}/chunks/${i}`, { method: 'PUT', headers: { 'X-Koffer': '1', 'X-Chunk-Sha256': sum, 'Content-Type': 'application/octet-stream' }, body });
           if (r.ok) break;
           const d = await r.json().catch(() => ({}));
           if (r.status < 500 && r.status !== 422 && r.status !== 429) throw new ApiError(r.status, d.error, d.message);
@@ -763,7 +926,7 @@
     try {
       // Trusted Types: the only script URL this app ever creates is its own service worker.
       const url = self.trustedTypes
-        ? self.trustedTypes.createPolicy('ossfs-sw', { createScriptURL: (u) => { if (u !== '/sw.js') throw new TypeError('blocked'); return u; } }).createScriptURL('/sw.js')
+        ? self.trustedTypes.createPolicy('koffer-sw', { createScriptURL: (u) => { if (u !== '/sw.js') throw new TypeError('blocked'); return u; } }).createScriptURL('/sw.js')
         : '/sw.js';
       await navigator.serviceWorker.register(url, { scope: '/' });
     } catch (e) { console.warn('service worker unavailable', e); }
@@ -803,7 +966,7 @@
   async function memoryDownload(job, onProgress) {
     const parts = []; const hash = new Sha256(); let got = 0;
     if (job.e2e) {
-      const fileKey = await E2E.derive(job.key, unb64u(job.salt), 'ossfs-e2e-file-v1');
+      const fileKey = await E2E.derive(job.key, unb64u(job.salt), 'koffer-e2e-file-v1');
       const cs = job.chunkSize + E2E.TAG;
       const n = Math.max(1, Math.ceil(job.size / cs));
       for (let i = 0; i < n; i++) {
@@ -866,17 +1029,17 @@
     if (p === '/') home();
     else if (p === '/login') login();
     else if (p === '/app') dashboard();
-    else if (p === '/app/new/share') ctxForm('share');
-    else if (p === '/app/new/invite') ctxForm('invite');
-    else if ((m = p.match(/^\/c\/([0-9A-Za-z-]{16,24})$/))) contextPage(m[1].toUpperCase());
+    else if (p === '/app/new/share') lockerForm('share');
+    else if (p === '/app/new/invite') lockerForm('invite');
+    else if ((m = p.match(/^\/c\/([0-9A-Za-z-]{16,24})$/))) lockerPage(m[1].toUpperCase());
     else page(h('div', { class: 'card narrow center' }, h('h2', {}, t('common.not_found')), link('/', t('common.back'), 'btn')));
     window.scrollTo(0, 0);
   }
   window.addEventListener('popstate', route);
 
   async function init() {
-    try { cfg = await (await fetch('/api/config', { headers: { 'X-OSSFS': '1' } })).json(); } catch { /* keep defaults */ }
-    const wanted = [localStorage.getItem('ossfs.lang'), ...(navigator.languages || []).map((l) => l.slice(0, 2)), cfg.default_lang, 'en'];
+    try { cfg = await (await fetch('/api/config', { headers: { 'X-Koffer': '1' } })).json(); } catch { /* keep defaults */ }
+    const wanted = [localStorage.getItem('koffer.lang'), ...(navigator.languages || []).map((l) => l.slice(0, 2)), cfg.default_lang, 'en'];
     const l = wanted.find((x) => x && cfg.languages.includes(x)) || 'en';
     try { await loadLang(l); } catch { /* fall back to keys */ }
     setupServiceWorker();

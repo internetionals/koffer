@@ -1,4 +1,4 @@
-# Reverse proxy in front of ossfs. ossfs itself sits on an internal-only
+# Reverse proxy in front of koffer. koffer itself sits on an internal-only
 # network and cannot reach anything but the SMTP relay.
 {
 	admin off
@@ -9,11 +9,11 @@
 {$SITE_ADDRESS::8080} {
 	encode zstd gzip
 	request_body {
-		# Must be larger than OSSFS_CHUNK_SIZE.
+		# Must be larger than KOFFER_CHUNK_SIZE.
 		max_size 64MB
 	}
-	reverse_proxy ossfs:8080 {
-		# ossfs trusts the right-most X-Forwarded-For entry (OSSFS_TRUST_PROXY=true).
+	reverse_proxy koffer:8080 {
+		# koffer trusts the right-most X-Forwarded-For entry (KOFFER_TRUST_PROXY=true).
 		header_up X-Forwarded-For {remote_host}
 	}
 }

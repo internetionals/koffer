@@ -1,10 +1,10 @@
 //! Key handling, tokens, sharing codes and the encrypted blob format.
 //!
 //! Blob format (when encryption at rest is enabled):
-//!   header  = "OSSFSB1\0" (8 bytes) || nonce prefix (8 random bytes)
+//!   header  = "KOFFER1\0" (8 bytes) || nonce prefix (8 random bytes)
 //!   segment = AES-256-GCM(plaintext[<= 64 KiB]) (+16 byte tag)
 //! nonce = prefix || segment index (u32 BE), AAD = blob uuid || index || last flag.
-//! The per blob key is HKDF-SHA256(master blob key, info = "ossfs-blob-v1" || uuid).
+//! The per blob key is HKDF-SHA256(master blob key, info = "koffer-blob-v1" || uuid).
 //! The last-segment flag in the AAD makes truncation detectable and the fixed
 //! segment size allows random access (HTTP range requests).
 
@@ -25,7 +25,7 @@ use zeroize::Zeroizing;
 
 pub const SEGMENT: usize = 64 * 1024;
 const TAG: usize = 16;
-const MAGIC: &[u8; 8] = b"OSSFSB1\0";
+const MAGIC: &[u8; 8] = b"KOFFER1\0";
 const HEADER: usize = 16;
 
 pub struct Keys {
@@ -47,9 +47,9 @@ impl Keys {
             _ => Zeroizing::new(trimmed.to_vec()),
         };
         if material.len() < 32 {
-            bail!("master key must contain at least 32 bytes (use `ossfs generate-key`)");
+            bail!("master key must contain at least 32 bytes (use `koffer generate-key`)");
         }
-        let hk = Hkdf::<Sha256>::new(Some(b"ossfs-master-v1"), &material);
+        let hk = Hkdf::<Sha256>::new(Some(b"koffer-master-v1"), &material);
         let mut db = Zeroizing::new([0u8; 32]);
         let mut blob = Zeroizing::new([0u8; 32]);
         hk.expand(b"database", db.as_mut()).expect("hkdf");
@@ -144,7 +144,7 @@ pub fn normalize_code(input: &str) -> Option<String> {
 fn blob_cipher(master: &[u8; 32], id: &Uuid) -> Aes256Gcm {
     let hk = Hkdf::<Sha256>::new(None, master);
     let mut k = Zeroizing::new([0u8; 32]);
-    let mut info = b"ossfs-blob-v1".to_vec();
+    let mut info = b"koffer-blob-v1".to_vec();
     info.extend_from_slice(id.as_bytes());
     hk.expand(&info, k.as_mut()).expect("hkdf");
     Aes256Gcm::new_from_slice(k.as_ref()).expect("key")
@@ -302,7 +302,7 @@ mod tests {
 
     #[test]
     fn blob_roundtrip() {
-        let dir = std::env::temp_dir().join(format!("ossfs-test-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("koffer-test-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let key = [7u8; 32];
         for (n, enc) in [(0usize, true), (1, true), (SEGMENT, true), (SEGMENT * 3 + 17, true), (1000, false)] {

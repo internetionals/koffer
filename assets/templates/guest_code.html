@@ -1,6 +1,6 @@
 {% extends "layout.html" %}
 {% block content %}
-<p>{{ t("email.guest_code.intro", code=context_code) }}</p>
+<p>{{ t("email.guest_code.intro", code=locker_code) }}</p>
 <p style="font-size:28px;font-weight:700;letter-spacing:4px;font-family:Menlo,Consolas,monospace;">{{ code }}</p>
 <p>{{ t("email.code_valid", minutes=minutes) }}</p>
 <p style="color:#6b7280;">{{ t("email.code_ignore") }}</p>

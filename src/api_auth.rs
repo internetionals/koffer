@@ -1,5 +1,5 @@
 //! Passwordless (email OTP) login for authorized users and email verification
-//! for external parties of a sharing context.
+//! for external parties of a locker.
 
 use std::sync::Arc;
 
@@ -11,13 +11,15 @@ use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::api_ctx::{context_view, resolve_role};
+use crate::api_locker::{locker_view, resolve_role};
 use crate::crypto::{self, normalize_code};
-use crate::db::{Ctx, now};
+use crate::db::{Locker, now};
 use crate::policy::normalize_email;
 use crate::web::*;
 
 const MAX_ATTEMPTS: i64 = 5;
+/// Identity of guests when recipient verification is disabled.
+const ANONYMOUS: &str = "anonymous";
 
 #[derive(Deserialize)]
 pub struct OtpRequest {
@@ -32,26 +34,26 @@ pub struct OtpVerify {
     code: String,
 }
 
-async fn issue_otp(st: &Arc<AppState>, purpose: &'static str, email: &str, context: Option<&Ctx>, lang: &str) -> ApiResult<()> {
+async fn issue_otp(st: &Arc<AppState>, purpose: &'static str, email: &str, locker: Option<&Locker>, lang: &str) -> ApiResult<()> {
     let code = crypto::otp_code();
     let h = st.hash(&format!("otp:{purpose}"), &format!("{email}:{code}"));
     let expires = now() + st.cfg.args.otp_lifetime.as_secs() as i64;
-    let (e, cid) = (email.to_string(), context.map(|c| c.id.clone()));
+    let (e, cid) = (email.to_string(), locker.map(|c| c.id.clone()));
     st.db
         .call(move |c| {
             // Only the newest code is valid.
-            c.execute("DELETE FROM otps WHERE email = ?1 AND purpose = ?2 AND context_id IS ?3", params![e, purpose, cid])?;
+            c.execute("DELETE FROM otps WHERE email = ?1 AND purpose = ?2 AND locker_id IS ?3", params![e, purpose, cid])?;
             c.execute(
-                "INSERT INTO otps(purpose, email, context_id, code_hash, created_at, expires_at) VALUES (?1,?2,?3,?4,?5,?6)",
+                "INSERT INTO otps(purpose, email, locker_id, code_hash, created_at, expires_at) VALUES (?1,?2,?3,?4,?5,?6)",
                 params![purpose, e, cid, h, now(), expires],
             )?;
             Ok(())
         })
         .await?;
     let minutes = st.cfg.args.otp_lifetime.as_secs().div_ceil(60);
-    let (template, vars) = match context {
+    let (template, vars) = match locker {
         None => ("login_code", json!({"code": code, "minutes": minutes})),
-        Some(ctx) => ("guest_code", json!({"code": code, "minutes": minutes, "context_code": ctx.code})),
+        Some(locker) => ("guest_code", json!({"code": code, "minutes": minutes, "locker_code": locker.code})),
     };
     st.mailer.send(email, template, lang, vars).await.map_err(|e| {
         tracing::error!("sending OTP failed: {e:#}");
@@ -60,15 +62,15 @@ async fn issue_otp(st: &Arc<AppState>, purpose: &'static str, email: &str, conte
 }
 
 /// Check an OTP. Returns true on success (and consumes it).
-async fn check_otp(st: &Arc<AppState>, purpose: &'static str, email: &str, context_id: Option<&str>, code: &str) -> ApiResult<bool> {
+async fn check_otp(st: &Arc<AppState>, purpose: &'static str, email: &str, locker_id: Option<&str>, code: &str) -> ApiResult<bool> {
     let code: String = code.chars().filter(|c| c.is_ascii_digit()).collect();
     let h = st.hash(&format!("otp:{purpose}"), &format!("{email}:{code}"));
-    let (e, cid) = (email.to_string(), context_id.map(str::to_string));
+    let (e, cid) = (email.to_string(), locker_id.map(str::to_string));
     st.db
         .call(move |c| {
             let row: Option<(i64, String, i64)> = c
                 .query_row(
-                    "SELECT id, code_hash, attempts FROM otps WHERE email = ?1 AND purpose = ?2 AND context_id IS ?3 AND expires_at > ?4
+                    "SELECT id, code_hash, attempts FROM otps WHERE email = ?1 AND purpose = ?2 AND locker_id IS ?3 AND expires_at > ?4
                      ORDER BY id DESC LIMIT 1",
                     params![e, purpose, cid, now()],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
@@ -169,37 +171,38 @@ pub async fn me(st: St, headers: HeaderMap) -> ApiResult<Response> {
     .into_response())
 }
 
-async fn load_ctx(st: &Arc<AppState>, ip: &ClientIp, code: &str) -> ApiResult<Ctx> {
+async fn load_locker(st: &Arc<AppState>, ip: &ClientIp, code: &str) -> ApiResult<Locker> {
     limit(st, format!("code-ip:{}", ip.0), 60, 600)?;
     let code = normalize_code(code).ok_or_else(not_found)?;
-    st.db.call(move |c| Ok(Ctx::by_code(c, &code)?)).await?.ok_or_else(not_found)
+    st.db.call(move |c| Ok(Locker::by_code(c, &code)?)).await?.ok_or_else(not_found)
 }
 
-/// Entering a code: either returns the context (owner, already verified guest,
+/// Entering a code: either returns the locker (owner, already verified guest,
 /// or verification disabled) or asks for email verification.
-pub async fn open_context(st: St, headers: HeaderMap, Extension(ip): Extension<ClientIp>, Path(code): Path<String>) -> ApiResult<Response> {
+pub async fn open_locker(st: St, headers: HeaderMap, Extension(ip): Extension<ClientIp>, Path(code): Path<String>) -> ApiResult<Response> {
     let st = st.0;
-    let ctx = load_ctx(&st, &ip, &code).await?;
-    if let Some(role) = resolve_role(&st, &headers, &ctx).await? {
-        return Ok(Json(context_view(&st, &ctx, &role).await?).into_response());
+    let locker = load_locker(&st, &ip, &code).await?;
+    if let Some(role) = resolve_role(&st, &headers, &locker).await? {
+        return Ok(Json(locker_view(&st, &locker, &role).await?).into_response());
     }
-    if !ctx.guest_access_open() {
+    if !locker.guest_access_open() {
         return Err(not_found());
     }
     if st.cfg.args.require_recipient_verification {
-        return Ok(Json(json!({"verify": true, "code": ctx.code})).into_response());
+        return Ok(Json(json!({"verify": true, "code": locker.code})).into_response());
     }
-    let (token, expires) = create_session(&st, "guest", &ctx.recipient_email, Some((&ctx.id, "recipient"))).await?;
-    st.db.audit(&ctx.recipient_email, Some(&ctx.id), "guest_open", &ip.0.to_string()).await;
-    let role = crate::api_ctx::Role::Recipient(ctx.recipient_email.clone());
-    let view = context_view(&st, &ctx, &role).await?;
+    // Without verification it is unknown which recipient this is: all code holders share one identity.
+    let (token, expires) = create_session(&st, "guest", ANONYMOUS, Some((&locker.id, "recipient"))).await?;
+    st.db.audit(ANONYMOUS, Some(&locker.id), "guest_open", &ip.0.to_string()).await;
+    let role = crate::api_locker::Role::Recipient(ANONYMOUS.to_string());
+    let view = locker_view(&st, &locker, &role).await?;
     Ok(([(header::SET_COOKIE, st.cookie(st.guest_cookie(), &token, expires - now()))], Json(view)).into_response())
 }
 
-fn guest_role_for(ctx: &Ctx, email: &str) -> Option<&'static str> {
-    if email == ctx.recipient_email {
+fn guest_role_for(locker: &Locker, email: &str) -> Option<&'static str> {
+    if locker.is_recipient(email) {
         Some("recipient")
-    } else if ctx.is_invite() && ctx.notify_email.as_deref() == Some(email) {
+    } else if locker.is_invite() && locker.notify_email.as_deref() == Some(email) {
         Some("notify")
     } else {
         None
@@ -213,15 +216,15 @@ pub async fn request_guest_otp(
     Json(req): Json<OtpRequest>,
 ) -> ApiResult<Response> {
     let st = st.0;
-    let ctx = load_ctx(&st, &ip, &code).await?;
-    if !ctx.guest_access_open() {
+    let locker = load_locker(&st, &ip, &code).await?;
+    if !locker.guest_access_open() {
         return Err(not_found());
     }
     let email = normalize_email(&req.email).ok_or_else(|| bad("invalid_email", "invalid email address"))?;
-    limit(&st, format!("guest-otp:{}:{email}", ctx.id), 5, 900)?;
-    if guest_role_for(&ctx, &email).is_some() {
-        let lang = if req.lang.is_empty() { ctx.lang.clone() } else { req.lang.clone() };
-        issue_otp(&st, "guest", &email, Some(&ctx), &lang).await?;
+    limit(&st, format!("guest-otp:{}:{email}", locker.id), 5, 900)?;
+    if guest_role_for(&locker, &email).is_some() {
+        let lang = if req.lang.is_empty() { locker.lang.clone() } else { req.lang.clone() };
+        issue_otp(&st, "guest", &email, Some(&locker), &lang).await?;
     }
     Ok((StatusCode::ACCEPTED, Json(json!({"status": "sent"}))).into_response())
 }
@@ -234,18 +237,18 @@ pub async fn verify_guest_otp(
 ) -> ApiResult<Response> {
     let st = st.0;
     limit(&st, format!("verify-ip:{}", ip.0), 30, 900)?;
-    let ctx = load_ctx(&st, &ip, &code).await?;
-    if !ctx.guest_access_open() {
+    let locker = load_locker(&st, &ip, &code).await?;
+    if !locker.guest_access_open() {
         return Err(not_found());
     }
     let email = normalize_email(&req.email).ok_or_else(invalid_code)?;
-    let role = guest_role_for(&ctx, &email).ok_or_else(invalid_code)?;
-    if !check_otp(&st, "guest", &email, Some(&ctx.id), &req.code).await? {
+    let role = guest_role_for(&locker, &email).ok_or_else(invalid_code)?;
+    if !check_otp(&st, "guest", &email, Some(&locker.id), &req.code).await? {
         return Err(invalid_code());
     }
-    let (token, expires) = create_session(&st, "guest", &email, Some((&ctx.id, role))).await?;
-    st.db.audit(&email, Some(&ctx.id), "guest_verified", &ip.0.to_string()).await;
-    let r = if role == "notify" { crate::api_ctx::Role::Notify(email) } else { crate::api_ctx::Role::Recipient(email) };
-    let view = context_view(&st, &ctx, &r).await?;
+    let (token, expires) = create_session(&st, "guest", &email, Some((&locker.id, role))).await?;
+    st.db.audit(&email, Some(&locker.id), "guest_verified", &ip.0.to_string()).await;
+    let r = if role == "notify" { crate::api_locker::Role::Notify(email) } else { crate::api_locker::Role::Recipient(email) };
+    let view = locker_view(&st, &locker, &r).await?;
     Ok(([(header::SET_COOKIE, st.cookie(st.guest_cookie(), &token, expires - now()))], Json(view)).into_response())
 }

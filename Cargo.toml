@@ -1,9 +1,9 @@
 [package]
-name = "ossfs"
+name = "koffer"
 version = "0.1.0"
 edition = "2024"
-description = "Simple secure file transfer service"
-license = "MIT"
+description = "Koffer: secure, open-source file lockers"
+license = "Apache-2.0"
 
 [dependencies]
 anyhow = "1"

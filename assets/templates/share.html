@@ -7,6 +7,7 @@
 <span style="color:#6b7280;">{{ t("email.enter_code_at", url=base_url) }}</span></p>
 <ul>
 <li>{{ t("email.access_until", date=access_until) }}</li>
+{% if allow_upload %}<li>{{ t("email.share.allow_upload", owner=owner) }}</li>{% endif %}
 {% if max_downloads %}<li>{{ t("email.share.max_downloads", count=max_downloads) }}</li>{% endif %}
 <li>{{ t("email.expires_at", date=expires_at) }}</li>
 </ul>

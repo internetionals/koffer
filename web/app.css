@@ -1,4 +1,4 @@
-/* ossfs default theme. Override anything via the theme directory's custom.css;
+/* koffer default theme. Override anything via the theme directory's custom.css;
    most colours are CSS variables. */
 :root {
   --bg: #f4f5f7; --card: #fff; --text: #111827; --muted: #6b7280; --border: #e5e7eb;
@@ -13,6 +13,8 @@
     --warn-bg: #3a2c0b; --info-bg: #14233f; --bad-bg: #3b1414; --ok-bg: #0d2e22; --primary: #3b82f6; }
 }
 * { box-sizing: border-box; }
+/* `hidden` must win over layout classes such as .grid2 / .subfield. */
+[hidden] { display: none !important; }
 html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--font); }
 a { color: var(--primary); }
 h1 { font-size: 1.6rem; margin: 0 0 .5rem; } h2 { font-size: 1.2rem; margin: 0 0 .75rem; } h3 { margin: 0 0 .5rem; }
@@ -116,3 +118,30 @@ details.sha code { display: block; font-size: .75rem; margin-top: .25rem; }
 .subfield .banner { margin: .25rem 0 .5rem; font-weight: 400; }
 .ack { font-weight: 600; margin-bottom: .5rem; }
 .notify-sec .banner { font-weight: 400; }
+.btn-icon { padding: .35rem; line-height: 0; }
+.dialog-wide { width: min(680px, calc(100vw - 2rem)); max-width: none; }
+.dialog-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: .5rem; }
+.dialog-head h2 { margin: 0; }
+.dialog-head .btn-ghost { font-size: 1.4rem; padding: .1rem .5rem; }
+.actions.spread { justify-content: space-between; }
+.field > input.num { width: 8rem; }
+.icon { display: block; flex: none; }
+.icon-slot { display: inline-flex; }
+.btn-icon.btn-small { padding: .3rem; }
+.header-right .btn-icon { padding: .45rem; }
+.chip-input { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; padding: .35rem .45rem; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--card); cursor: text; min-height: 2.6rem; }
+.chip-input:focus-within { outline: 2px solid var(--primary); outline-offset: -1px; }
+.chip-input input { border: 0; outline: 0; flex: 1; min-width: 12rem; padding: .2rem; background: transparent; }
+.chips { display: contents; }
+.chip { display: inline-flex; align-items: center; gap: .25rem; background: var(--info-bg); border-radius: 999px; padding: .1rem .2rem .1rem .65rem; font-size: .9rem; }
+.chip-x { border: 0; background: none; color: inherit; cursor: pointer; font-size: 1rem; line-height: 1; padding: 0 .35rem; border-radius: 999px; }
+.chip-x:hover { background: color-mix(in srgb, var(--primary) 20%, transparent); }
+.recipients h3 { font-size: 1rem; margin-top: .25rem; }
+.rlist { list-style: none; margin: 0 0 .75rem; padding: 0; }
+.rlist li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .5rem 0; border-bottom: 1px solid var(--border); }
+.rl-actions { display: flex; gap: .35rem; flex: none; }
+.add-row { display: flex; gap: .5rem; align-items: flex-start; }
+.add-row .chip-input { flex: 1; }
+.dane-list { margin: .35rem 0; padding-left: 1.2rem; font-weight: 400; }
+.recipients { margin-bottom: 1rem; }

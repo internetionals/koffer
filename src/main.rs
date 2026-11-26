@@ -1,6 +1,6 @@
 mod api_auth;
-mod api_ctx;
 mod api_files;
+mod api_locker;
 mod config;
 mod crypto;
 mod dane;
@@ -21,9 +21,9 @@ use config::{Cli, Command, Config};
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let filter = tracing_subscriber::EnvFilter::try_from_env("OSSFS_LOG").unwrap_or_else(|_| "info,lettre=warn".into());
+    let filter = tracing_subscriber::EnvFilter::try_from_env("KOFFER_LOG").unwrap_or_else(|_| "info,lettre=warn".into());
     let fmt = tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr);
-    if std::env::var("OSSFS_LOG_FORMAT").is_ok_and(|v| v == "json") {
+    if std::env::var("KOFFER_LOG_FORMAT").is_ok_and(|v| v == "json") {
         fmt.json().init();
     } else {
         fmt.with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr())).init();
@@ -66,7 +66,7 @@ async fn serve(args: config::ServeArgs) -> Result<()> {
     if keys.db.is_none() {
         tracing::warn!("no master key configured: database and files are NOT encrypted at rest");
     }
-    let db = db::Db::open(&data.join("ossfs.db"), keys.db.as_deref())?;
+    let db = db::Db::open(&data.join("koffer.db"), keys.db.as_deref())?;
     let secret = db.server_secret().await?;
     let i18n = Arc::new(mail::I18n::load(cfg.args.template_dir.as_deref(), &cfg.args.default_lang)?);
     let mailer = mail::Mailer::new(&cfg, i18n.clone())?;

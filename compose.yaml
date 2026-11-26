@@ -1,49 +1,49 @@
 # Default deployment:
 #   proxy    (frontend + backend) -> public entry point
-#   ossfs    (backend only)       -> no network access except the SMTP relay and resolver
+#   koffer    (backend only)       -> no network access except the SMTP relay and resolver
 #   smtp     (backend + egress)   -> postfix relay that handles real mail delivery (with DANE)
-#   resolver (backend + egress)   -> DNSSEC-validating Unbound, used by ossfs for the DANE
+#   resolver (backend + egress)   -> DNSSEC-validating Unbound, used by koffer for the DANE
 #                                    check before keys are emailed, and by postfix for DANE
 #
-#   ossfs generate-key > secrets/master.key   (or: podman run --rm ossfs generate-key)
-#   OSSFS_ALLOWED_USERS='*@example.com' SMTP_SENDER_DOMAINS=example.com docker compose up -d
-name: ossfs
+#   koffer generate-key > secrets/master.key   (or: podman run --rm koffer generate-key)
+#   KOFFER_ALLOWED_USERS='*@example.com' SMTP_SENDER_DOMAINS=example.com docker compose up -d
+name: koffer
 
 services:
-  ossfs:
+  koffer:
     build:
       context: .
       dockerfile: Containerfile
-    image: localhost/ossfs:latest
+    image: localhost/koffer:latest
     restart: unless-stopped
     read_only: true
     user: "65532:65532"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     environment:
-      OSSFS_BASE_URL: ${OSSFS_BASE_URL:-http://localhost:8080}
-      OSSFS_SITE_NAME: ${OSSFS_SITE_NAME:-Secure File Transfer}
-      OSSFS_ALLOWED_USERS: ${OSSFS_ALLOWED_USERS:?set OSSFS_ALLOWED_USERS, e.g. *@example.com}
-      OSSFS_ALLOWED_RECIPIENTS: ${OSSFS_ALLOWED_RECIPIENTS:-*}
-      OSSFS_ALLOWED_NOTIFY_TARGETS: ${OSSFS_ALLOWED_NOTIFY_TARGETS:-*}
-      OSSFS_MASTER_KEY_FILE: /run/secrets/ossfs_master_key
-      OSSFS_SMTP_HOST: smtp
-      OSSFS_SMTP_PORT: "587"
-      OSSFS_SMTP_TLS: none            # internal hop only; the relay does TLS onwards
-      OSSFS_SMTP_FROM: ${OSSFS_SMTP_FROM:-Secure File Transfer <noreply@example.com>}
+      KOFFER_BASE_URL: ${KOFFER_BASE_URL:-http://localhost:8080}
+      KOFFER_SITE_NAME: ${KOFFER_SITE_NAME:-Koffer}
+      KOFFER_ALLOWED_USERS: ${KOFFER_ALLOWED_USERS:?set KOFFER_ALLOWED_USERS, e.g. *@example.com}
+      KOFFER_ALLOWED_RECIPIENTS: ${KOFFER_ALLOWED_RECIPIENTS:-*}
+      KOFFER_ALLOWED_NOTIFY_TARGETS: ${KOFFER_ALLOWED_NOTIFY_TARGETS:-*}
+      KOFFER_MASTER_KEY_FILE: /run/secrets/koffer_master_key
+      KOFFER_SMTP_HOST: smtp
+      KOFFER_SMTP_PORT: "587"
+      KOFFER_SMTP_TLS: none            # internal hop only; the relay does TLS onwards
+      KOFFER_SMTP_FROM: ${KOFFER_SMTP_FROM:-Koffer <noreply@example.com>}
       # DANE check before encryption keys are emailed (see README).
-      OSSFS_DNS_RESOLVER: resolver:53
-      OSSFS_SECURE_ALLOWED_USER_DOMAINS: ${OSSFS_SECURE_ALLOWED_USER_DOMAINS:-false}
-      OSSFS_SECURE_MAIL_DOMAINS: ${OSSFS_SECURE_MAIL_DOMAINS:-}
-      OSSFS_TRUST_PROXY: "true"
+      KOFFER_DNS_RESOLVER: resolver:53
+      KOFFER_SECURE_ALLOWED_USER_DOMAINS: ${KOFFER_SECURE_ALLOWED_USER_DOMAINS:-false}
+      KOFFER_SECURE_MAIL_DOMAINS: ${KOFFER_SECURE_MAIL_DOMAINS:-}
+      KOFFER_TRUST_PROXY: "true"
       # Plain-http local testing needs non-Secure cookies; set to true behind HTTPS.
-      OSSFS_COOKIE_SECURE: ${OSSFS_COOKIE_SECURE:-false}
-      OSSFS_HSTS: ${OSSFS_HSTS:-false}
-      OSSFS_LOG_FORMAT: ${OSSFS_LOG_FORMAT:-text}
+      KOFFER_COOKIE_SECURE: ${KOFFER_COOKIE_SECURE:-false}
+      KOFFER_HSTS: ${KOFFER_HSTS:-false}
+      KOFFER_LOG_FORMAT: ${KOFFER_LOG_FORMAT:-text}
     secrets:
-      - ossfs_master_key
+      - koffer_master_key
     volumes:
-      - ossfs-data:/data
+      - koffer-data:/data
     networks: [backend]
     depends_on: [resolver]
 
@@ -63,20 +63,20 @@ services:
       - caddy-data:/data
       - caddy-config:/config
     networks: [frontend, backend]
-    depends_on: [ossfs]
+    depends_on: [koffer]
 
   smtp:
     image: docker.io/boky/postfix:latest
     restart: unless-stopped
     environment:
-      ALLOWED_SENDER_DOMAINS: ${SMTP_SENDER_DOMAINS:-example.com}   # domains ossfs may send from
+      ALLOWED_SENDER_DOMAINS: ${SMTP_SENDER_DOMAINS:-example.com}   # domains koffer may send from
       RELAYHOST: ${SMTP_RELAYHOST:-}            # e.g. [smtp.example.com]:587; empty = direct delivery
       RELAYHOST_USERNAME: ${SMTP_RELAYHOST_USERNAME:-}
       # See the boky/postfix documentation for RELAYHOST_PASSWORD / XOAUTH2 / DKIM options.
       # Use DANE where the destination publishes it (opportunistic TLS otherwise).
       POSTFIX_smtp_tls_security_level: dane
       POSTFIX_smtp_dns_support_level: dnssec
-    dns: ["${OSSFS_RESOLVER_IP:-10.253.53.53}"]   # the validating resolver below (Docker's DNS passes the AD flag on)
+    dns: ["${KOFFER_RESOLVER_IP:-10.253.53.53}"]   # the validating resolver below (Docker's DNS passes the AD flag on)
     networks: [backend, egress]
     depends_on: [resolver]
 
@@ -93,7 +93,7 @@ services:
       - resolver-data:/var/unbound
     networks:
       backend:
-        ipv4_address: ${OSSFS_RESOLVER_IP:-10.253.53.53}
+        ipv4_address: ${KOFFER_RESOLVER_IP:-10.253.53.53}
       egress: {}
 
 networks:
@@ -101,16 +101,16 @@ networks:
     internal: true      # no route to the outside world
     ipam:
       config:
-        - subnet: ${OSSFS_BACKEND_SUBNET:-10.253.53.0/24}   # set both if it collides with another network
+        - subnet: ${KOFFER_BACKEND_SUBNET:-10.253.53.0/24}   # set both if it collides with another network
   frontend: {}
   egress: {}
 
 volumes:
-  ossfs-data: {}
+  koffer-data: {}
   caddy-data: {}
   caddy-config: {}
   resolver-data: {}
 
 secrets:
-  ossfs_master_key:
+  koffer_master_key:
     file: ./secrets/master.key

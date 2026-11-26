@@ -78,7 +78,7 @@
       const raw = unb64u(key);
       if (raw.length !== 32) throw new Error('bad key');
       const k = await crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-      return b64u(new Uint8Array(await crypto.subtle.sign('HMAC', k, enc.encode('ossfs-key-check-v1'))));
+      return b64u(new Uint8Array(await crypto.subtle.sign('HMAC', k, enc.encode('koffer-key-check-v1'))));
     },
     async derive(key, salt, info) {
       const base = await crypto.subtle.importKey('raw', unb64u(key), 'HKDF', false, ['deriveKey']);
@@ -87,8 +87,10 @@
     },
     nonceAad(i, last) {
       const nonce = new Uint8Array(12); new DataView(nonce.buffer).setBigUint64(4, BigInt(i));
-      const aad = new Uint8Array(18); aad.set(enc.encode('ossfs-e2e'), 0);
-      new DataView(aad.buffer).setBigUint64(9, BigInt(i)); aad[17] = last ? 1 : 0;
+      // AAD = "koffer-e2e" || chunk index (u64 BE) || last-chunk flag
+      const prefix = enc.encode('koffer-e2e');
+      const aad = new Uint8Array(prefix.length + 9); aad.set(prefix, 0);
+      new DataView(aad.buffer).setBigUint64(prefix.length, BigInt(i)); aad[prefix.length + 8] = last ? 1 : 0;
       return { iv: nonce, additionalData: aad };
     },
     async encryptChunk(k, i, last, data) {
@@ -98,14 +100,14 @@
       return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', ...E2E.nonceAad(i, last) }, k, data));
     },
     async sealMeta(key, salt, obj) {
-      const k = await E2E.derive(key, salt, 'ossfs-e2e-meta-v1');
+      const k = await E2E.derive(key, salt, 'koffer-e2e-meta-v1');
       return b64u(new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: new Uint8Array(12) }, k, enc.encode(JSON.stringify(obj)))));
     },
     async openMeta(key, salt, s) {
-      const k = await E2E.derive(key, salt, 'ossfs-e2e-meta-v1');
+      const k = await E2E.derive(key, salt, 'koffer-e2e-meta-v1');
       return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(12) }, k, unb64u(s))));
     },
   };
 
-  self.OssfsCrypto = { Sha256, sha256Hex, hex, b64u, unb64u, E2E };
+  self.KofferCrypto = { Sha256, sha256Hex, hex, b64u, unb64u, E2E };
 })();

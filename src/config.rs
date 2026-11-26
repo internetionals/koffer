@@ -13,7 +13,7 @@ use regex::Regex;
 use crate::policy::{ExtensionList, PatternList};
 
 #[derive(Parser, Debug)]
-#[command(name = "ossfs", version, about = "Simple secure file transfer service")]
+#[command(name = "koffer", version, about = "Simple secure file transfer service")]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Command>,
@@ -37,7 +37,7 @@ pub enum Command {
     GenerateKey,
     /// Probe the /healthz endpoint of a running instance (for container health checks).
     Healthcheck {
-        #[arg(long, env = "OSSFS_HEALTHCHECK_URL", default_value = "http://127.0.0.1:8080/healthz")]
+        #[arg(long, env = "KOFFER_HEALTHCHECK_URL", default_value = "http://127.0.0.1:8080/healthz")]
         url: String,
     },
 }
@@ -55,163 +55,166 @@ pub enum SmtpTls {
 #[derive(Args, Debug, Clone)]
 pub struct ServeArgs {
     /// Address to listen on.
-    #[arg(long, env = "OSSFS_LISTEN", default_value = "0.0.0.0:8080")]
+    #[arg(long, env = "KOFFER_LISTEN", default_value = "0.0.0.0:8080")]
     pub listen: SocketAddr,
     /// The only writable path: blobs, temporary uploads and the database live here.
-    #[arg(long, env = "OSSFS_DATA_DIR", default_value = "/data")]
+    #[arg(long, env = "KOFFER_DATA_DIR", default_value = "/data")]
     pub data_dir: PathBuf,
     /// Public base URL used in emails, e.g. https://files.example.com
-    #[arg(long, env = "OSSFS_BASE_URL", default_value = "http://localhost:8080")]
+    #[arg(long, env = "KOFFER_BASE_URL", default_value = "http://localhost:8080")]
     pub base_url: String,
     /// Name shown in the UI and in emails.
-    #[arg(long, env = "OSSFS_SITE_NAME", default_value = "Secure File Transfer")]
+    #[arg(long, env = "KOFFER_SITE_NAME", default_value = "Koffer")]
     pub site_name: String,
 
     /// File containing the master secret used for encryption at rest of the
     /// database and blobs (any length >= 32 bytes, or base64 of >= 32 bytes).
     /// Without it data is stored unencrypted (a warning is logged).
-    #[arg(long, env = "OSSFS_MASTER_KEY_FILE")]
+    #[arg(long, env = "KOFFER_MASTER_KEY_FILE")]
     pub master_key_file: Option<PathBuf>,
 
     /// Comma separated patterns of email addresses allowed to log in
     /// (e.g. "*@example.com,alice@partner.org"). Supports * and ?.
-    #[arg(long, env = "OSSFS_ALLOWED_USERS", default_value = "")]
+    #[arg(long, env = "KOFFER_ALLOWED_USERS", default_value = "")]
     pub allowed_users: String,
     /// Patterns restricting to whom files may be shared / invites may be sent.
-    #[arg(long, env = "OSSFS_ALLOWED_RECIPIENTS", default_value = "*")]
+    #[arg(long, env = "KOFFER_ALLOWED_RECIPIENTS", default_value = "*")]
     pub allowed_recipients: String,
     /// Patterns restricting the addresses that may be set as upload notification target.
-    #[arg(long, env = "OSSFS_ALLOWED_NOTIFY_TARGETS", default_value = "*")]
+    #[arg(long, env = "KOFFER_ALLOWED_NOTIFY_TARGETS", default_value = "*")]
     pub allowed_notify_targets: String,
 
     /// Lifetime of a login session.
-    #[arg(long, env = "OSSFS_SESSION_LIFETIME", default_value = "1h", value_parser = humantime::parse_duration)]
+    #[arg(long, env = "KOFFER_SESSION_LIFETIME", default_value = "1h", value_parser = humantime::parse_duration)]
     pub session_lifetime: Duration,
     /// Lifetime of an emailed one-time password.
-    #[arg(long, env = "OSSFS_OTP_LIFETIME", default_value = "10m", value_parser = humantime::parse_duration)]
+    #[arg(long, env = "KOFFER_OTP_LIFETIME", default_value = "10m", value_parser = humantime::parse_duration)]
     pub otp_lifetime: Duration,
     /// Require external parties to verify their email address (OTP) after
     /// entering a sharing code.
-    #[arg(long, env = "OSSFS_REQUIRE_RECIPIENT_VERIFICATION", default_value_t = true, action = clap::ArgAction::Set)]
+    #[arg(long, env = "KOFFER_REQUIRE_RECIPIENT_VERIFICATION", default_value_t = true, action = clap::ArgAction::Set)]
     pub require_recipient_verification: bool,
 
     /// Default / maximum time files are kept before automatic cleanup.
-    #[arg(long, env = "OSSFS_RETENTION_DEFAULT", default_value = "7d", value_parser = humantime::parse_duration)]
+    #[arg(long, env = "KOFFER_RETENTION_DEFAULT", default_value = "7d", value_parser = humantime::parse_duration)]
     pub retention_default: Duration,
-    #[arg(long, env = "OSSFS_RETENTION_MAX", default_value = "30d", value_parser = humantime::parse_duration)]
+    #[arg(long, env = "KOFFER_RETENTION_MAX", default_value = "30d", value_parser = humantime::parse_duration)]
     pub retention_max: Duration,
     /// Default / maximum period an external party has access.
-    #[arg(long, env = "OSSFS_ACCESS_DEFAULT", default_value = "7d", value_parser = humantime::parse_duration)]
+    #[arg(long, env = "KOFFER_ACCESS_DEFAULT", default_value = "7d", value_parser = humantime::parse_duration)]
     pub access_default: Duration,
-    #[arg(long, env = "OSSFS_ACCESS_MAX", default_value = "30d", value_parser = humantime::parse_duration)]
+    #[arg(long, env = "KOFFER_ACCESS_MAX", default_value = "30d", value_parser = humantime::parse_duration)]
     pub access_max: Duration,
 
     /// Invites: default / maximum number of files that may be uploaded.
-    #[arg(long, env = "OSSFS_INVITE_DEFAULT_MAX_FILES", default_value_t = 10)]
+    #[arg(long, env = "KOFFER_INVITE_DEFAULT_MAX_FILES", default_value_t = 10)]
     pub invite_default_max_files: i64,
-    #[arg(long, env = "OSSFS_INVITE_MAX_MAX_FILES", default_value_t = 1000)]
+    #[arg(long, env = "KOFFER_INVITE_MAX_MAX_FILES", default_value_t = 1000)]
     pub invite_max_max_files: i64,
     /// Invites: default / maximum quota (bytes, suffixes K/M/G/T allowed).
-    #[arg(long, env = "OSSFS_INVITE_DEFAULT_QUOTA", default_value = "1G", value_parser = parse_size)]
+    #[arg(long, env = "KOFFER_INVITE_DEFAULT_QUOTA", default_value = "1G", value_parser = parse_size)]
     pub invite_default_quota: i64,
-    #[arg(long, env = "OSSFS_INVITE_MAX_QUOTA", default_value = "20G", value_parser = parse_size)]
+    #[arg(long, env = "KOFFER_INVITE_MAX_QUOTA", default_value = "20G", value_parser = parse_size)]
     pub invite_max_quota: i64,
     /// Default / maximum number of times each file may be downloaded by the
     /// external parties (owner downloads are not counted). Prevents use of the
     /// service for mass distribution.
-    #[arg(long, env = "OSSFS_DOWNLOADS_DEFAULT", default_value_t = 5)]
+    #[arg(long, env = "KOFFER_DOWNLOADS_DEFAULT", default_value_t = 5)]
     pub downloads_default: i64,
-    #[arg(long, env = "OSSFS_DOWNLOADS_MAX", default_value_t = 100)]
+    #[arg(long, env = "KOFFER_DOWNLOADS_MAX", default_value_t = 100)]
     pub downloads_max: i64,
+    /// Maximum number of recipients (external parties) per locker.
+    #[arg(long, env = "KOFFER_MAX_RECIPIENTS", default_value_t = 20)]
+    pub max_recipients: usize,
     /// Maximum size of a single file.
-    #[arg(long, env = "OSSFS_MAX_FILE_SIZE", default_value = "20G", value_parser = parse_size)]
+    #[arg(long, env = "KOFFER_MAX_FILE_SIZE", default_value = "20G", value_parser = parse_size)]
     pub max_file_size: i64,
     /// Upload chunk size. Keep it below the request body limit of any proxy/CDN.
-    #[arg(long, env = "OSSFS_CHUNK_SIZE", default_value = "8M", value_parser = parse_size)]
+    #[arg(long, env = "KOFFER_CHUNK_SIZE", default_value = "8M", value_parser = parse_size)]
     pub chunk_size: i64,
 
-    /// Default extension allowlist for new contexts ("*" = any), e.g. "pdf,docx,zip".
-    #[arg(long, env = "OSSFS_ALLOWED_EXTENSIONS_DEFAULT", default_value = "*")]
+    /// Default extension allowlist for new lockers ("*" = any), e.g. "pdf,docx,zip".
+    #[arg(long, env = "KOFFER_ALLOWED_EXTENSIONS_DEFAULT", default_value = "*")]
     pub allowed_extensions_default: String,
     /// Global extension allowlist that can never be bypassed ("*" = any).
-    #[arg(long, env = "OSSFS_ALLOWED_EXTENSIONS_GLOBAL", default_value = "*")]
+    #[arg(long, env = "KOFFER_ALLOWED_EXTENSIONS_GLOBAL", default_value = "*")]
     pub allowed_extensions_global: String,
-    /// Default filename regex for new contexts (empty = none).
-    #[arg(long, env = "OSSFS_FILENAME_REGEX_DEFAULT", default_value = "")]
+    /// Default filename regex for new lockers (empty = none).
+    #[arg(long, env = "KOFFER_FILENAME_REGEX_DEFAULT", default_value = "")]
     pub filename_regex_default: String,
     /// Global filename regex every uploaded filename must match (empty = none).
-    #[arg(long, env = "OSSFS_FILENAME_REGEX_GLOBAL", default_value = "")]
+    #[arg(long, env = "KOFFER_FILENAME_REGEX_GLOBAL", default_value = "")]
     pub filename_regex_global: String,
-    /// Whether new contexts default to end-to-end encryption.
-    #[arg(long, env = "OSSFS_E2E_DEFAULT", default_value_t = false, action = clap::ArgAction::Set)]
+    /// Whether new lockers default to end-to-end encryption.
+    #[arg(long, env = "KOFFER_E2E_DEFAULT", default_value_t = false, action = clap::ArgAction::Set)]
     pub e2e_default: bool,
 
     /// Command used to validate unencrypted uploads. Receives the blob path and
     /// the original filename as two extra arguments. Exit 0 = clean, 1 = rejected,
     /// anything else = validation error.
-    #[arg(long, env = "OSSFS_VALIDATE_COMMAND")]
+    #[arg(long, env = "KOFFER_VALIDATE_COMMAND")]
     pub validate_command: Option<String>,
-    #[arg(long, env = "OSSFS_VALIDATE_TIMEOUT", default_value = "10m", value_parser = humantime::parse_duration)]
+    #[arg(long, env = "KOFFER_VALIDATE_TIMEOUT", default_value = "10m", value_parser = humantime::parse_duration)]
     pub validate_timeout: Duration,
-    #[arg(long, env = "OSSFS_VALIDATE_CONCURRENCY", default_value_t = 2)]
+    #[arg(long, env = "KOFFER_VALIDATE_CONCURRENCY", default_value_t = 2)]
     pub validate_concurrency: usize,
 
     /// Outgoing mail smarthost. Without it mails are only logged.
-    #[arg(long, env = "OSSFS_SMTP_HOST")]
+    #[arg(long, env = "KOFFER_SMTP_HOST")]
     pub smtp_host: Option<String>,
-    #[arg(long, env = "OSSFS_SMTP_PORT")]
+    #[arg(long, env = "KOFFER_SMTP_PORT")]
     pub smtp_port: Option<u16>,
-    #[arg(long, env = "OSSFS_SMTP_TLS", value_enum, default_value_t = SmtpTls::Starttls)]
+    #[arg(long, env = "KOFFER_SMTP_TLS", value_enum, default_value_t = SmtpTls::Starttls)]
     pub smtp_tls: SmtpTls,
-    #[arg(long, env = "OSSFS_SMTP_USERNAME")]
+    #[arg(long, env = "KOFFER_SMTP_USERNAME")]
     pub smtp_username: Option<String>,
     /// File containing the SMTP password.
-    #[arg(long, env = "OSSFS_SMTP_PASSWORD_FILE")]
+    #[arg(long, env = "KOFFER_SMTP_PASSWORD_FILE")]
     pub smtp_password_file: Option<PathBuf>,
     /// DNSSEC-validating resolver (ip:port or host:port) used to check whether recipient
     /// domains support DANE before encryption keys are emailed. Defaults to the
     /// first nameserver in /etc/resolv.conf. Its AD flag is trusted, so it must
     /// be reached over a trusted path (e.g. a local Unbound container).
-    #[arg(long, env = "OSSFS_DNS_RESOLVER")]
+    #[arg(long, env = "KOFFER_DNS_RESOLVER")]
     pub dns_resolver: Option<String>,
-    /// Consider the domains of OSSFS_ALLOWED_USERS secure for emailing keys
+    /// Consider the domains of KOFFER_ALLOWED_USERS secure for emailing keys
     /// (typically delivered to an internal mail server).
-    #[arg(long, env = "OSSFS_SECURE_ALLOWED_USER_DOMAINS", default_value_t = false, action = clap::ArgAction::Set)]
+    #[arg(long, env = "KOFFER_SECURE_ALLOWED_USER_DOMAINS", default_value_t = false, action = clap::ArgAction::Set)]
     pub secure_allowed_user_domains: bool,
     /// Additional domains/wildcards considered secure for emailing keys even
     /// without DANE, e.g. "partner.org,*.gov.example".
-    #[arg(long, env = "OSSFS_SECURE_MAIL_DOMAINS", default_value = "")]
+    #[arg(long, env = "KOFFER_SECURE_MAIL_DOMAINS", default_value = "")]
     pub secure_mail_domains: String,
-    #[arg(long, env = "OSSFS_SMTP_FROM", default_value = "Secure File Transfer <noreply@localhost>")]
+    #[arg(long, env = "KOFFER_SMTP_FROM", default_value = "Koffer <noreply@localhost>")]
     pub smtp_from: String,
 
     /// Directory with custom email templates and translations (see export-templates).
-    #[arg(long, env = "OSSFS_TEMPLATE_DIR")]
+    #[arg(long, env = "KOFFER_TEMPLATE_DIR")]
     pub template_dir: Option<PathBuf>,
     /// Directory with theme files: logo.svg / logo.png and custom.css.
-    #[arg(long, env = "OSSFS_THEME_DIR")]
+    #[arg(long, env = "KOFFER_THEME_DIR")]
     pub theme_dir: Option<PathBuf>,
     /// Default language.
-    #[arg(long, env = "OSSFS_DEFAULT_LANG", default_value = "en")]
+    #[arg(long, env = "KOFFER_DEFAULT_LANG", default_value = "en")]
     pub default_lang: String,
 
     /// Mark cookies Secure (disable only for plain http development).
-    #[arg(long, env = "OSSFS_COOKIE_SECURE", default_value_t = true, action = clap::ArgAction::Set)]
+    #[arg(long, env = "KOFFER_COOKIE_SECURE", default_value_t = true, action = clap::ArgAction::Set)]
     pub cookie_secure: bool,
     /// Send a Strict-Transport-Security header.
-    #[arg(long, env = "OSSFS_HSTS", default_value_t = true, action = clap::ArgAction::Set)]
+    #[arg(long, env = "KOFFER_HSTS", default_value_t = true, action = clap::ArgAction::Set)]
     pub hsts: bool,
     /// Trust X-Forwarded-For for client IPs (only behind a reverse proxy).
-    #[arg(long, env = "OSSFS_TRUST_PROXY", default_value_t = false, action = clap::ArgAction::Set)]
+    #[arg(long, env = "KOFFER_TRUST_PROXY", default_value_t = false, action = clap::ArgAction::Set)]
     pub trust_proxy: bool,
     /// Interval of the cleanup job.
-    #[arg(long, env = "OSSFS_CLEANUP_INTERVAL", default_value = "1m", value_parser = humantime::parse_duration)]
+    #[arg(long, env = "KOFFER_CLEANUP_INTERVAL", default_value = "1m", value_parser = humantime::parse_duration)]
     pub cleanup_interval: Duration,
     /// Incomplete uploads are removed after this period of inactivity.
-    #[arg(long, env = "OSSFS_STALE_UPLOAD_AGE", default_value = "24h", value_parser = humantime::parse_duration)]
+    #[arg(long, env = "KOFFER_STALE_UPLOAD_AGE", default_value = "24h", value_parser = humantime::parse_duration)]
     pub stale_upload_age: Duration,
     /// Delay before upload notifications are sent (batches multiple files).
-    #[arg(long, env = "OSSFS_NOTIFY_DELAY", default_value = "2m", value_parser = humantime::parse_duration)]
+    #[arg(long, env = "KOFFER_NOTIFY_DELAY", default_value = "2m", value_parser = humantime::parse_duration)]
     pub notify_delay: Duration,
 }
 
@@ -254,7 +257,7 @@ pub struct Config {
 impl Config {
     pub fn from_args(args: ServeArgs) -> Result<Self> {
         if args.allowed_users.trim().is_empty() {
-            tracing::warn!("OSSFS_ALLOWED_USERS is empty: nobody will be able to log in");
+            tracing::warn!("KOFFER_ALLOWED_USERS is empty: nobody will be able to log in");
         }
         if args.chunk_size < 64 * 1024 || args.chunk_size > 256 * 1024 * 1024 {
             bail!("chunk size must be between 64K and 256M");
@@ -265,14 +268,14 @@ impl Config {
         let filename_regex_global = if args.filename_regex_global.is_empty() {
             None
         } else {
-            Some(Regex::new(&args.filename_regex_global).context("invalid OSSFS_FILENAME_REGEX_GLOBAL")?)
+            Some(Regex::new(&args.filename_regex_global).context("invalid KOFFER_FILENAME_REGEX_GLOBAL")?)
         };
         if !args.filename_regex_default.is_empty() {
-            Regex::new(&args.filename_regex_default).context("invalid OSSFS_FILENAME_REGEX_DEFAULT")?;
+            Regex::new(&args.filename_regex_default).context("invalid KOFFER_FILENAME_REGEX_DEFAULT")?;
         }
         let validate_command = match &args.validate_command {
             Some(c) if !c.trim().is_empty() => {
-                let words = shell_words::split(c).context("invalid OSSFS_VALIDATE_COMMAND")?;
+                let words = shell_words::split(c).context("invalid KOFFER_VALIDATE_COMMAND")?;
                 Some(words)
             }
             _ => None,

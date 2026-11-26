@@ -1,4 +1,4 @@
-{{ t("email.guest_code.intro", code=context_code) }}
+{{ t("email.guest_code.intro", code=locker_code) }}
 
     {{ code }}
 

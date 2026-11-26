@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""End-to-end smoke test against a real ossfs binary (stdlib only).
+"""End-to-end smoke test against a real koffer binary (stdlib only).
 
-Usage: python3 tests/smoke.py [path/to/ossfs]
+Usage: python3 tests/smoke.py [path/to/koffer]
 
 Starts the service on a random port with a temporary data directory, no SMTP
 (OTP codes are read from the log), a master key and a validation command, and
@@ -23,7 +23,7 @@ import time
 import urllib.error
 import urllib.request
 
-BIN = sys.argv[1] if len(sys.argv) > 1 else "target/debug/ossfs"
+BIN = sys.argv[1] if len(sys.argv) > 1 else "target/debug/koffer"
 CHUNK = 64 * 1024
 
 
@@ -42,7 +42,7 @@ class Client:
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
 
     def req(self, method, path, body=None, headers=None, raw=False, csrf=True):
-        h = {"X-OSSFS": "1"} if csrf else {}
+        h = {"X-Koffer": "1"} if csrf else {}
         h.update(headers or {})
         data = None
         if body is not None and not isinstance(body, bytes):
@@ -77,24 +77,24 @@ class Server:
         self.log_path = os.path.join(tmp, "server.log")
         env = dict(os.environ)
         env.update({
-            "OSSFS_LISTEN": f"127.0.0.1:{self.port}",
-            "OSSFS_DATA_DIR": os.path.join(tmp, "data"),
-            "OSSFS_BASE_URL": f"http://127.0.0.1:{self.port}",
-            "OSSFS_ALLOWED_USERS": "*@example.com",
-            "OSSFS_ALLOWED_RECIPIENTS": "*",
-            "OSSFS_COOKIE_SECURE": "false",
-            "OSSFS_HSTS": "false",
-            "OSSFS_CHUNK_SIZE": str(CHUNK),
-            "OSSFS_VALIDATE_COMMAND": f"/bin/sh {os.path.join(tmp, 'validate.sh')}",
-            "OSSFS_NOTIFY_DELAY": "1s",
-            "OSSFS_CLEANUP_INTERVAL": "1s",
-            "OSSFS_LOG": "info",
-            "OSSFS_DNS_RESOLVER": "127.0.0.1:9",  # unreachable: DANE cannot be verified
-            "OSSFS_SECURE_MAIL_DOMAINS": "trusted.example",
-            "OSSFS_SECURE_ALLOWED_USER_DOMAINS": "true",
+            "KOFFER_LISTEN": f"127.0.0.1:{self.port}",
+            "KOFFER_DATA_DIR": os.path.join(tmp, "data"),
+            "KOFFER_BASE_URL": f"http://127.0.0.1:{self.port}",
+            "KOFFER_ALLOWED_USERS": "*@example.com",
+            "KOFFER_ALLOWED_RECIPIENTS": "*",
+            "KOFFER_COOKIE_SECURE": "false",
+            "KOFFER_HSTS": "false",
+            "KOFFER_CHUNK_SIZE": str(CHUNK),
+            "KOFFER_VALIDATE_COMMAND": f"/bin/sh {os.path.join(tmp, 'validate.sh')}",
+            "KOFFER_NOTIFY_DELAY": "1s",
+            "KOFFER_CLEANUP_INTERVAL": "1s",
+            "KOFFER_LOG": "info",
+            "KOFFER_DNS_RESOLVER": "127.0.0.1:9",  # unreachable: DANE cannot be verified
+            "KOFFER_SECURE_MAIL_DOMAINS": "trusted.example",
+            "KOFFER_SECURE_ALLOWED_USER_DOMAINS": "true",
         })
         if key:
-            env["OSSFS_MASTER_KEY_FILE"] = os.path.join(tmp, "master.key")
+            env["KOFFER_MASTER_KEY_FILE"] = os.path.join(tmp, "master.key")
         env.update(extra_env or {})
         self.log = open(self.log_path, "a")
         self.proc = subprocess.Popen([BIN], env=env, stdout=self.log, stderr=subprocess.STDOUT)
@@ -164,7 +164,7 @@ def upload(c, code, name, data, e2e_salt=None):
 def key_check(key):
     import hmac
     raw = base64.urlsafe_b64decode(key + "=" * (-len(key) % 4))
-    return base64.urlsafe_b64encode(hmac.new(raw, b"ossfs-key-check-v1", hashlib.sha256).digest()).rstrip(b"=").decode()
+    return base64.urlsafe_b64encode(hmac.new(raw, b"koffer-key-check-v1", hashlib.sha256).digest()).rstrip(b"=").decode()
 
 
 def wait_validation(c, code, fid, timeout=10):
@@ -179,7 +179,7 @@ def wait_validation(c, code, fid, timeout=10):
 
 
 def main():
-    tmp = tempfile.mkdtemp(prefix="ossfs-smoke-")
+    tmp = tempfile.mkdtemp(prefix="koffer-smoke-")
     with open(os.path.join(tmp, "master.key"), "w") as f:
         f.write(subprocess.check_output([BIN, "generate-key"]).decode())
     with open(os.path.join(tmp, "validate.sh"), "w") as f:
@@ -208,7 +208,7 @@ def main():
         check(me["expires_at"] - time.time() <= 3601, "session lifetime 1h")
 
         print("share")
-        st, ctx, _ = owner.req("POST", "/api/contexts", {"kind": "share", "recipient_email": "bob@partner.org", "max_downloads": 2, "message": "hi"})
+        st, ctx, _ = owner.req("POST", "/api/lockers", {"kind": "share", "recipient_email": "bob@partner.org", "max_downloads": 2, "message": "hi"})
         check(st == 201, f"share created {st} {ctx}")
         code = ctx["code"]
         check(re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){3}", code) is not None, f"code format {code}")
@@ -230,22 +230,22 @@ def main():
 
         print("encryption at rest")
         blob = open(os.path.join(tmp, "data", "blobs", fid[:2], fid), "rb").read()
-        check(blob[:8] == b"OSSFSB1\0" and data[:64] not in blob, "blob is encrypted")
-        check(open(os.path.join(tmp, "data", "ossfs.db"), "rb").read(16) != b"SQLite format 3\0", "database is encrypted")
+        check(blob[:8] == b"KOFFER1\0" and data[:64] not in blob, "blob is encrypted")
+        check(open(os.path.join(tmp, "data", "koffer.db"), "rb").read(16) != b"SQLite format 3\0", "database is encrypted")
 
         st, body, _ = owner.req("POST", f"/api/c/{code}/uploads", {"name": "evil.exe", "size": 5, "content_type": "x"})
-        st2, ctx2, _ = owner.req("PATCH", f"/api/contexts/{code}", {"allowed_extensions": "txt,pdf"})
+        st2, ctx2, _ = owner.req("PATCH", f"/api/lockers/{code}", {"allowed_extensions": "txt,pdf"})
         st, body, _ = owner.req("POST", f"/api/c/{code}/uploads", {"name": "evil.exe", "size": 5})
         check(st == 400 and body["error"] == "extension_not_allowed", "extension allowlist enforced")
-        owner.req("PATCH", f"/api/contexts/{code}", {"filename_regex": r"^[a-z]+\.txt$"})
+        owner.req("PATCH", f"/api/lockers/{code}", {"filename_regex": r"^[a-z]+\.txt$"})
         st, body, _ = owner.req("POST", f"/api/c/{code}/uploads", {"name": "Bad Name.txt", "size": 5})
         check(st == 400 and body["error"] == "filename_not_allowed", "filename regex enforced")
         st, f2 = upload(owner, code, "eicar.txt", b"X5O!P%@AP EICAR test")
         f2v = wait_validation(owner, code, f2["id"])
         check(f2v["validation"] == "failed", "malicious file rejected by validator")
 
-        st, body, _ = owner.req("POST", f"/api/contexts/{code}/notify", {})
-        check(st == 200 and body["notified_at"], "share email sent")
+        st, body, _ = owner.req("POST", f"/api/lockers/{code}/notify", {})
+        check(st == 200 and body["recipients"][0]["notified_at"] and not body["pending_recipients"], "share email sent")
 
         print("recipient")
         guest = Client(srv.base)
@@ -279,19 +279,19 @@ def main():
         guest.req("POST", f"/api/c/{code}/files/{fid}/ticket", {})
         st, body, _ = guest.req("POST", f"/api/c/{code}/files/{fid}/ticket", {})
         check(st == 403 and body["error"] == "download_limit", "download limit enforced")
-        owner.req("PATCH", f"/api/contexts/{code}", {"max_downloads": 5})
+        owner.req("PATCH", f"/api/lockers/{code}", {"max_downloads": 5})
         st, _, _ = guest.req("POST", f"/api/c/{code}/files/{fid}/ticket", {})
         check(st == 200, "owner can re-enable downloads")
-        owner.req("PATCH", f"/api/contexts/{code}", {"revoked": True})
+        owner.req("PATCH", f"/api/lockers/{code}", {"revoked": True})
         st, _, _ = guest.req("GET", f"/api/c/{code}")
         check(st == 401, "revocation closes guest access")
-        st, body, _ = owner.req("PATCH", f"/api/contexts/{code}", {"expires_at": int(time.time()) + 365 * 86400})
+        st, body, _ = owner.req("PATCH", f"/api/lockers/{code}", {"expires_at": int(time.time()) + 365 * 86400})
         check(st == 400 and body["error"] == "period_too_long", "retention hard limit enforced")
 
         print("invite")
-        st, inv, _ = owner.req("POST", "/api/contexts", {"kind": "invite", "recipient_email": "carol@partner.org", "max_files": 2,
+        st, inv, _ = owner.req("POST", "/api/lockers", {"kind": "invite", "recipient_email": "carol@partner.org", "max_files": 2,
                                                           "quota_bytes": 300000, "send": True, "allow_delete": True, "max_downloads": 1})
-        check(st == 201 and inv["notified_at"], "invite created and sent")
+        check(st == 201 and inv["recipients"][0]["notified_at"], "invite created and sent")
         icode = inv["code"]
         up = Client(srv.base)
         up.req("POST", f"/api/c/{icode}/otp", {"email": "carol@partner.org"})
@@ -307,7 +307,7 @@ def main():
         check(st == 400 and body["error"] == "max_files_reached", "max files enforced")
         st, _, _ = up.req("DELETE", f"/api/c/{icode}/files/{a['id']}")
         check(st == 200, "uploader may delete (allowed)")
-        owner.req("PATCH", f"/api/contexts/{icode}", {"allow_download": True})
+        owner.req("PATCH", f"/api/lockers/{icode}", {"allow_download": True})
         wait_validation(owner, icode, b["id"])
         st, _, _ = up.req("POST", f"/api/c/{icode}/files/{b['id']}/ticket", {})
         st2, body, _ = up.req("POST", f"/api/c/{icode}/files/{b['id']}/ticket", {})
@@ -319,16 +319,86 @@ def main():
 
         print("e2e")
         salt = "AAAAAAAAAAAAAAAAAAAAAA"
-        st, e2e, _ = owner.req("POST", "/api/contexts", {"kind": "share", "recipient_email": "bob@partner.org", "e2e": True,
+        st, e2e, _ = owner.req("POST", "/api/lockers", {"kind": "share", "recipient_email": "bob@partner.org", "e2e": True,
                                                           "key_check": "x" * 43, "key_delivery": "manual"})
         check(st == 201 and e2e["e2e"], "e2e share created")
         st, body = upload(owner, e2e["code"], "plain.txt", b"x" * 40)
-        check(st == 400 and body["error"] == "e2e_required", "unencrypted upload refused in e2e context")
+        check(st == 400 and body["error"] == "e2e_required", "unencrypted upload refused in e2e locker")
         st, up_, _ = owner.req("POST", f"/api/c/{e2e['code']}/uploads", {"name": "secret.txt", "size": 56, "e2e_salt": salt})
         ct = os.urandom(56)
         owner.req("PUT", f"/api/uploads/{up_['id']}/chunks/0", ct, headers={"X-Chunk-Sha256": hashlib.sha256(ct).hexdigest()})
         st, body, _ = owner.req("POST", f"/api/uploads/{up_['id']}/complete", {"sha256": hashlib.sha256(ct).hexdigest(), "e2e_meta": "AAAA"})
         check(st == 201 and body["validation"] == "skipped_e2e", "e2e file stored, validation skipped")
+
+        print("collaboration (recipient uploads into a share)")
+        st, col, _ = owner.req("POST", "/api/lockers", {"kind": "share", "recipient_email": "erin@partner.org", "allow_upload": True,
+                                                         "max_files": 1, "quota_bytes": 100_000})
+        check(st == 201 and col["allow_upload"], "share with recipient uploads created")
+        ccode = col["code"]
+        st, own = upload(owner, ccode, "owner.txt", os.urandom(150_000))
+        check(st == 201, "owner uploads are not limited by the recipient quota")
+        rcp = Client(srv.base)
+        rcp.req("POST", f"/api/c/{ccode}/otp", {"email": "erin@partner.org"})
+        st, view, _ = rcp.req("POST", f"/api/c/{ccode}/verify", {"email": "erin@partner.org", "code": srv.last_code("erin@partner.org")})
+        check(view["perms"]["upload"] and view["perms"]["download"], "recipient may upload and download")
+        st, mine = upload(rcp, ccode, "reply.txt", b"thanks")
+        check(st == 201, "recipient uploaded a reply")
+        st, body = upload(rcp, ccode, "second.txt", b"x")
+        check(st == 400 and body["error"] == "max_files_reached", "recipient limited by max files")
+        st, _, _ = rcp.req("DELETE", f"/api/c/{ccode}/files/{own['id']}")
+        check(st == 403, "recipient cannot delete the owner's file")
+        st, body, _ = rcp.req("POST", f"/api/c/{ccode}/uploads", {"name": "owner.txt", "size": 1, "replaces": own["id"]})
+        check(st == 403, "recipient cannot replace the owner's file")
+        st, _, _ = rcp.req("DELETE", f"/api/c/{ccode}/files/{mine['id']}")
+        check(st == 200, "recipient can delete their own upload")
+        upload(rcp, ccode, "reply2.txt", b"again")
+        time.sleep(3)
+        check(any("erin@partner.org" in subj for _, subj in srv.mails_to("alice@example.com")), "owner notified about recipient uploads")
+        owner.req("PATCH", f"/api/lockers/{ccode}", {"allow_upload": False})
+        st, body, _ = rcp.req("POST", f"/api/c/{ccode}/uploads", {"name": "late.txt", "size": 1})
+        check(st == 403, "turning the option off stops recipient uploads")
+
+        print("multiple recipients")
+        st, mr, _ = owner.req("POST", "/api/lockers", {"kind": "share", "recipients": ["x1@partner.org", "X2@Partner.org", "x1@partner.org"],
+                                                        "max_downloads": 1})
+        check(st == 201 and [x["email"] for x in mr["recipients"]] == ["x1@partner.org", "x2@partner.org"], "recipients normalised and deduplicated")
+        mcode = mr["code"]
+        st, mf = upload(owner, mcode, "m.txt", b"multi")
+        wait_validation(owner, mcode, mf["id"])
+        st, mr, _ = owner.req("POST", f"/api/lockers/{mcode}/notify", {})
+        check(st == 200 and len(srv.mails_to("x1@partner.org")) == 1 and len(srv.mails_to("x2@partner.org")) == 1, "each recipient emailed")
+        guests = {}
+        for e in ["x1@partner.org", "x2@partner.org"]:
+            g = Client(srv.base)
+            g.req("POST", f"/api/c/{mcode}/otp", {"email": e})
+            st, v, _ = g.req("POST", f"/api/c/{mcode}/verify", {"email": e, "code": srv.last_code(e)})
+            check(st == 200 and v["email"] == e and "recipients" not in v, f"{e} verified (other recipients not disclosed)")
+            guests[e] = g
+        st1, _, _ = guests["x1@partner.org"].req("POST", f"/api/c/{mcode}/files/{mf['id']}/ticket", {})
+        st2, body, _ = guests["x1@partner.org"].req("POST", f"/api/c/{mcode}/files/{mf['id']}/ticket", {})
+        st3, _, _ = guests["x2@partner.org"].req("POST", f"/api/c/{mcode}/files/{mf['id']}/ticket", {})
+        check(st1 == 200 and st2 == 403 and body["error"] == "download_limit" and st3 == 200, "download limit is per recipient")
+        st, v, _ = owner.req("PATCH", f"/api/lockers/{mcode}", {"add_recipients": ["x3@partner.org"]})
+        check(v["pending_recipients"] == ["x3@partner.org"], "added recipient is pending")
+        owner.req("POST", f"/api/lockers/{mcode}/notify", {})
+        shares = lambda e: [x for x in srv.mails_to(e) if "shared files" in x[1]]  # noqa: E731
+        check(len(shares("x3@partner.org")) == 1 and len(shares("x1@partner.org")) == 1, "sending again only emails pending recipients")
+        st, v, _ = owner.req("PATCH", f"/api/lockers/{mcode}", {"remove_recipients": ["x2@partner.org"]})
+        st2, _, _ = guests["x2@partner.org"].req("GET", f"/api/c/{mcode}")
+        check(st == 200 and st2 == 401, "removed recipient loses access immediately")
+        st, body, _ = owner.req("PATCH", f"/api/lockers/{mcode}", {"remove_recipients": ["x1@partner.org", "x3@partner.org"]})
+        check(st == 400, "at least one recipient remains")
+        st, body, _ = owner.req("POST", "/api/lockers", {"kind": "share", "recipients": [f"r{i}@partner.org" for i in range(21)]})
+        check(st == 400 and body["error"] == "too_many_recipients", "maximum number of recipients enforced")
+        st, inv2, _ = owner.req("POST", "/api/lockers", {"kind": "invite", "recipients": ["u1@partner.org", "u2@partner.org"]})
+        for e in ["u1@partner.org", "u2@partner.org"]:
+            g = Client(srv.base)
+            g.req("POST", f"/api/c/{inv2['code']}/otp", {"email": e})
+            g.req("POST", f"/api/c/{inv2['code']}/verify", {"email": e, "code": srv.last_code(e)})
+            upload(g, inv2["code"], f"{e[:2]}.txt", b"data")
+        time.sleep(3)
+        check(any("u1@partner.org, u2@partner.org" in subj for _, subj in srv.mails_to("alice@example.com")),
+              "upload notification names all uploaders")
 
         print("key by email / DANE")
         for email, status, reason in [("bob@partner.org", "unverified", "lookup_failed"),
@@ -338,28 +408,30 @@ def main():
             check(st == 200 and (v["status"], v["reason"]) == (status, reason), f"mail security {email}: {status}/{reason}")
         key = base64.urlsafe_b64encode(os.urandom(32)).rstrip(b"=").decode()
         kc = key_check(key)
-        before = len(owner.req("GET", "/api/contexts")[1]["contexts"])
+        before = len(owner.req("GET", "/api/lockers")[1]["lockers"])
         inv_req = {"kind": "invite", "recipient_email": "bob@partner.org", "e2e": True, "key_check": kc,
                    "key_delivery": "email", "key": key, "send": True}
-        st, body, _ = owner.req("POST", "/api/contexts", inv_req)
-        check(st == 409 and body["error"] == "insecure_key_delivery" and body["message"] == "lookup_failed",
+        st, body, _ = owner.req("POST", "/api/lockers", inv_req)
+        check(st == 409 and body["error"] == "insecure_key_delivery" and body["message"] == "bob@partner.org:lookup_failed",
               "emailing a key to an unverified domain needs acknowledgement")
-        check(len(owner.req("GET", "/api/contexts")[1]["contexts"]) == before, "nothing created without acknowledgement")
-        st, body, _ = owner.req("POST", "/api/contexts", dict(inv_req, accept_insecure_key_delivery=True))
+        check(len(owner.req("GET", "/api/lockers")[1]["lockers"]) == before, "nothing created without acknowledgement")
+        st, body, _ = owner.req("POST", "/api/lockers", dict(inv_req, accept_insecure_key_delivery=True))
         check(st == 201 and any(f"#k={key}" in b for to, _, b in srv.blocks() if to == "bob@partner.org"), "sent after acknowledgement")
-        st, body, _ = owner.req("POST", "/api/contexts", dict(inv_req, recipient_email="x@trusted.example"))
+        st, body, _ = owner.req("POST", "/api/lockers", dict(inv_req, recipient_email="x@trusted.example"))
         check(st == 201, "no acknowledgement needed for a secure domain")
-        st, sh, _ = owner.req("POST", "/api/contexts", dict(inv_req, kind="share", send=False))
-        st, body, _ = owner.req("POST", f"/api/contexts/{sh['code']}/notify", {"key": key})
+        st, body, _ = owner.req("POST", "/api/lockers", dict(inv_req, recipient_email=None, recipients=["y@trusted.example", "z@partner.org"]))
+        check(st == 409 and body["message"] == "z@partner.org:lookup_failed", "every recipient is checked; only unverified ones are reported")
+        st, sh, _ = owner.req("POST", "/api/lockers", dict(inv_req, kind="share", send=False))
+        st, body, _ = owner.req("POST", f"/api/lockers/{sh['code']}/notify", {"key": key})
         check(st == 409, "share notification with key also needs acknowledgement")
-        st, body, _ = owner.req("POST", f"/api/contexts/{sh['code']}/notify", {"key": key, "accept_insecure_key_delivery": True})
+        st, body, _ = owner.req("POST", f"/api/lockers/{sh['code']}/notify", {"key": key, "accept_insecure_key_delivery": True})
         check(st == 200, "share notification sent after acknowledgement")
         log = open(srv.log_path).read()
         check("key_email_insecure_acknowledged" in log and "reason=lookup_failed" in log, "acknowledgement recorded in audit log")
 
         print("cleanup")
-        owner.req("DELETE", f"/api/contexts/{code}")
-        check(not os.path.exists(os.path.join(tmp, "data", "blobs", fid[:2], fid)), "deleting a context removes blobs")
+        owner.req("DELETE", f"/api/lockers/{code}")
+        check(not os.path.exists(os.path.join(tmp, "data", "blobs", fid[:2], fid)), "deleting a locker removes blobs")
         st, _, _ = owner.req("POST", "/api/auth/logout", {})
         st, _, _ = owner.req("GET", "/api/me")
         check(st == 401, "logout")

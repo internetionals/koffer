@@ -11,10 +11,10 @@
 'use strict';
 // Trusted Types also apply to importScripts(); allow exactly the crypto module.
 importScripts(self.trustedTypes
-  ? self.trustedTypes.createPolicy('ossfs-sw', { createScriptURL: (u) => { if (u !== '/static/crypto.js') throw new TypeError('blocked'); return u; } })
+  ? self.trustedTypes.createPolicy('koffer-sw', { createScriptURL: (u) => { if (u !== '/static/crypto.js') throw new TypeError('blocked'); return u; } })
     .createScriptURL('/static/crypto.js')
   : '/static/crypto.js');
-const { Sha256, E2E, unb64u } = self.OssfsCrypto;
+const { Sha256, E2E, unb64u } = self.KofferCrypto;
 
 const jobs = new Map();
 const JOB_TTL = 60_000;
@@ -67,7 +67,7 @@ async function* plainSource(job) {
 
 async function* e2eSource(job) {
   const salt = unb64u(job.salt);
-  const fileKey = await E2E.derive(job.key, salt, 'ossfs-e2e-file-v1');
+  const fileKey = await E2E.derive(job.key, salt, 'koffer-e2e-file-v1');
   const cs = job.chunkSize + E2E.TAG;
   const n = Math.max(1, Math.ceil(job.size / cs));
   const get = (i) => {

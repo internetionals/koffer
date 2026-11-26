@@ -3,6 +3,7 @@ mod api_ctx;
 mod api_files;
 mod config;
 mod crypto;
+mod dane;
 mod db;
 mod jobs;
 mod mail;
@@ -75,7 +76,14 @@ async fn serve(args: config::ServeArgs) -> Result<()> {
         tracing::info!("upload validation enabled: {cmd:?}");
     }
     let listen = cfg.args.listen;
-    let st = Arc::new(web::AppState { cfg, db, keys, mailer, i18n, secret, limiter: web::RateLimiter::new(), validate_tx, theme });
+    let resolver = cfg.args.dns_resolver.clone().or_else(|| dane::MailSecurity::default_resolver().map(|a| a.to_string()));
+    match &resolver {
+        Some(r) => tracing::info!("DANE checks use resolver {r} (must validate DNSSEC)"),
+        None => tracing::warn!("no DNS resolver available: DANE cannot be verified, key emails will always warn"),
+    }
+    let mailsec =
+        dane::MailSecurity::new(resolver, policy::PatternList::parse(&cfg.args.secure_mail_domains), cfg.args.secure_allowed_user_domains);
+    let st = Arc::new(web::AppState { cfg, db, keys, mailer, i18n, secret, limiter: web::RateLimiter::new(), validate_tx, theme, mailsec });
     jobs::sweep_tmp(&st).await?;
     tokio::spawn(jobs::validation_worker(st.clone(), validate_rx));
     tokio::spawn(jobs::cleanup_loop(st.clone()));

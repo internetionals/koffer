@@ -19,7 +19,7 @@ and `O/0` and `I/L/1` treated as equal.
 - Shares have downloads per file, an access period and a retention date. Access can be re-enabled later: raise the download count, extend the access period, or extend retention up to the hard limit.
 - Requests have downloads per file, a quota and an access period, plus an optional maximum number of files. Optional settings: the uploader may download, delete or replace their files; the notification target (default: the owner); allowed extensions; a filename regex.
 - Global policies that cannot be bypassed: an extension allowlist, a filename regex, the maximum retention and access period, allowed recipients and allowed notification targets.
-- Optional **end-to-end encryption** (AES-256-GCM in the browser). The key is delivered in the email link (simple) or by the owner out-of-band (most secure). Either way, the sender is shown the key right after creating the context. They can copy it, copy a link containing it, or download a key file for their own records, and it stays available under "Show key" (for example to send a new link if the recipient loses theirs).
+- Optional **end-to-end encryption** (AES-256-GCM in the browser). The key is delivered in the email link (simple) or by the owner out-of-band (most secure). Before a key is emailed, the recipient's domain is checked for **DANE** (DNSSEC-validated MX records, plus TLSA records on every MX host). If the domain doesn't have it and isn't configured as secure, the owner is warned and must explicitly confirm before the key is sent. Either way, the sender is shown the key right after creating the context. They can copy it, copy a link containing it, or download a key file for their own records, and it stays available under "Show key" (for example to send a new link if the recipient loses theirs).
 - **Chunked uploads** (sized for proxy/CDN body limits) with a SHA-256 per chunk and for the whole file, both verified by the server. Checksums are stored and shown. Downloads stream through a **service worker** straight to disk: decrypted on the fly for E2E files, and SHA-256 verified while streaming, without buffering the file in memory.
 - **Upload validation hook** (e.g. a virus scanner). Files that are not yet validated, or that failed validation, can only be downloaded through an explicit warning and get a `.unsafe` suffix. E2E files show a banner saying they were not validated.
 - **Encryption at rest** of the SQLite database (SQLCipher) and of all blobs, derived from one master key file.
@@ -59,7 +59,11 @@ OSSFS_ALLOWED_USERS='*@example.com' SMTP_SENDER_DOMAINS=example.com docker compo
 |---|---|---|
 | `proxy` (Caddy) | frontend, backend | public entry point; set `SITE_ADDRESS=files.example.com` for automatic HTTPS |
 | `ossfs` | **backend only** (`internal: true`) | cannot reach anything except the SMTP relay |
-| `smtp` (boky/postfix) | backend, egress | relays mail; set `SMTP_RELAYHOST` etc. for complex mail setups |
+| `smtp` (boky/postfix) | backend, egress | relays mail with DANE (`smtp_tls_security_level=dane`); set `SMTP_RELAYHOST` etc. for complex mail setups |
+| `resolver` (Unbound) | backend, egress | DNSSEC-validating resolver for the DANE check in ossfs and for Postfix; read-only, except the `resolver-data` volume where it keeps the DNSSEC root trust anchor up to date |
+
+The backend network uses the fixed subnet `10.253.53.0/24`, because Postfix needs the resolver's IP address.
+If that collides with something on your host, or you run two stacks, set `OSSFS_BACKEND_SUBNET` and `OSSFS_RESOLVER_IP`.
 
 For acceptance, Mailpit replaces the relay and no mail leaves the environment. Its UI is at http://localhost:8025.
 
@@ -108,6 +112,9 @@ secret mount).
 | `OSSFS_SMTP_TLS` | `starttls` | `none`, `starttls` or `tls` (implicit) |
 | `OSSFS_SMTP_USERNAME` / `OSSFS_SMTP_PASSWORD_FILE` | – | optional SMTP authentication |
 | `OSSFS_SMTP_FROM` | `Secure File Transfer <noreply@localhost>` | sender |
+| `OSSFS_DNS_RESOLVER` | first `nameserver` in `/etc/resolv.conf` | DNSSEC-validating resolver (`ip:port` or `host:port`) for the DANE check; its AD flag is trusted |
+| `OSSFS_SECURE_ALLOWED_USER_DOMAINS` | `false` | treat addresses matching `OSSFS_ALLOWED_USERS` (your own, often internal, mail) as secure for key emails |
+| `OSSFS_SECURE_MAIL_DOMAINS` | empty | further domains/wildcards treated as secure without DANE, e.g. `partner.org,*.gov.example` |
 | `OSSFS_TEMPLATE_DIR` | – | custom templates/translations (see below) |
 | `OSSFS_THEME_DIR` | – | `logo.svg`/`logo.png`/`logo.webp`/`logo.jpg` and `custom.css` |
 | `OSSFS_DEFAULT_LANG` | `en` | fallback language |
@@ -192,8 +199,20 @@ unencrypted database, and rotating the master key, are not implemented.
 - Keys reach the browser through the URL fragment (`/c/CODE#k=…`), which is never sent to the server and is
   removed from the address bar after loading. They are kept in `localStorage`, with a "forget key" button.
 - With the simple *key in email* option, the server handles the key briefly to compose the email. It is never
-  stored, but it does pass through the server and the mail system. Use *I will send the key myself* when that is
-  not acceptable.
+  stored, but it does pass through the server and the mail system. Sending it is acceptable when the email travels
+  over authenticated TLS. ossfs therefore checks the recipient domain before emailing a key:
+  - **DANE:** MX records validated by DNSSEC, and DNSSEC-validated TLSA records (`_25._tcp.<mx>`) on *every* MX host.
+  - **Trusted:** the address matches `OSSFS_SECURE_MAIL_DOMAINS`, or `OSSFS_ALLOWED_USERS` when
+    `OSSFS_SECURE_ALLOWED_USER_DOMAINS=true`.
+  - **Not verified:** anything else, including failed lookups. The form shows a warning with the reason as soon as
+    the recipient is entered. Sending requires an explicit confirmation, which the server enforces (HTTP 409
+    `insecure_key_delivery` without it). Each key email is audit-logged as `key_email` or
+    `key_email_insecure_acknowledged`, with the verdict and MX hosts.
+
+  The check reports what the recipient supports. Delivery is only protected if the mail server that *sends* it
+  enforces DANE; the bundled Postfix relay does. If you use a smarthost (`SMTP_RELAYHOST`), make sure it does too.
+  The hop from ossfs to the relay is internal (`OSSFS_SMTP_TLS=none` in compose). Use `starttls` or `tls` when
+  the relay is elsewhere. Results are cached for an hour (5 minutes for failed lookups).
 - Filenames are **not** end-to-end encrypted, because the server needs them to enforce extension and regex policy.
 
 ## Known limitations and choices

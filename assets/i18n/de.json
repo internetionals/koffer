@@ -239,5 +239,22 @@
   "key.download": "Schlüsseldatei herunterladen",
   "key.file": "Schlüssel für Dateiübertragung {code} ({site})\nEmpfänger: {recipient}\n\nSchlüssel: {key}\nLink:      {link}\n\nJeder mit diesem Schlüssel und Zugriff auf die Übertragung kann die Dateien entschlüsseln. Gut aufbewahren.\n",
   "form.max_downloads_invite_hint": "Wie oft jede hochgeladene Datei von anderen als Ihnen heruntergeladen werden darf (die hochladende Person, falls erlaubt, und die Benachrichtigungsadresse).",
-  "dl.no_streaming": "Dieser Browser kann große verschlüsselte Downloads nicht streamen (Service Worker nicht verfügbar, z. B. im privaten Modus). Bitte verwenden Sie ein normales Browserfenster."
+  "dl.no_streaming": "Dieser Browser kann große verschlüsselte Downloads nicht streamen (Service Worker nicht verfügbar, z. B. im privaten Modus). Bitte verwenden Sie ein normales Browserfenster.",
+  "dane.checking": "Prüfe, wie sicher E-Mails diesen Empfänger erreichen…",
+  "dane.dane": "Die Mailserver von {domain} verwenden DANE: Die E-Mail mit dem Schlüssel wird über verifiziertes TLS übertragen (sofern der sendende Mailserver DANE erzwingt).",
+  "dane.trusted.allowed_user_domain": "{domain} ist die Maildomäne Ihrer eigenen Organisation und als sicher konfiguriert.",
+  "dane.trusted.secure_domain": "{domain} ist als sichere Maildomäne konfiguriert.",
+  "dane.warn_title": "Die E-Mail mit dem Schlüssel wird möglicherweise nicht sicher übertragen",
+  "dane.reason.no_dnssec": "Die Domäne {domain} (oder ihre Mailserver) ist nicht durch DNSSEC geschützt, daher kann DANE nicht verwendet werden. Die E-Mail kann ohne verifizierte TLS-Verschlüsselung zugestellt werden.",
+  "dane.reason.no_tlsa": "Die Mailserver von {domain} veröffentlichen keine DANE-Einträge (TLSA); es kann nicht geprüft werden, dass die E-Mail per TLS beim richtigen Server ankommt.",
+  "dane.reason.partial_tlsa": "Nur ein Teil der Mailserver von {domain} veröffentlicht DANE-Einträge (TLSA); die E-Mail kann über einen Server ohne verifiziertes TLS zugestellt werden.",
+  "dane.reason.null_mx": "Die Domäne {domain} nimmt keine E-Mails an.",
+  "dane.reason.no_domain": "Die Domäne {domain} existiert nicht.",
+  "dane.reason.lookup_failed": "Die sichere Mailübertragung zu {domain} konnte nicht geprüft werden (DNS-Abfrage fehlgeschlagen).",
+  "dane.reason.no_resolver": "Der Dienst kann die sichere Mailübertragung nicht prüfen (kein DNS-Resolver konfiguriert).",
+  "dane.advice": "Wer die E-Mail abfängt, kann die Dateien entschlüsseln. Erwägen Sie, den Schlüssel selbst über einen anderen Kanal zu senden.",
+  "dane.ack": "Ich verstehe das Risiko und möchte den Schlüssel trotzdem per E-Mail senden",
+  "dane.ack_required": "Bestätigen Sie, dass Sie den Schlüssel trotzdem per E-Mail senden möchten, oder senden Sie den Schlüssel selbst.",
+  "dane.send_anyway": "Schlüssel trotzdem per E-Mail senden",
+  "error.insecure_key_delivery": "Die E-Mail mit dem Schlüssel wird möglicherweise nicht sicher übertragen."
 }

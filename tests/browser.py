@@ -71,12 +71,17 @@ def create(b, base, kind, recipient, e2e=False, manual=False):
     b.wait("!!document.querySelector('form.form input[type=email]')")
     b.js(f"""(() => {{
       const f = document.querySelector('form.form');
-      f.querySelector('input[type=email]').value = {recipient!r};
+      const r = f.querySelector('input[type=email]'); r.value = {recipient!r}; r.dispatchEvent(new Event('change'));
       const e2e = f.querySelectorAll('input[type=checkbox]')[0];
       if (e2e.checked !== {str(e2e).lower()}) e2e.click();
       if ({str(manual).lower()}) f.querySelector('input[value=manual]').click();
-      f.requestSubmit();
     }})()""")
+    if e2e and not manual:
+        b.wait("!!document.querySelector('.subfield .banner-warn')")
+        smoke.check("not protected by DNSSEC" in b.js("document.querySelector('.subfield .banner-warn').textContent")
+                    or "could not be checked" in b.js("document.querySelector('.subfield .banner-warn').textContent"),
+                    "form warns that the key email is not DANE protected")
+    b.js("document.querySelector('form.form').requestSubmit()")
     b.wait("location.pathname.startsWith('/c/')")
     return b.js("location.pathname.slice(3)")
 
@@ -154,6 +159,9 @@ def main():
         smoke.check(got == data, "owner: decrypted while streaming to disk")
 
         click_button(b, "Send to recipient")
+        b.wait("!!document.querySelector('dialog[open]')")
+        smoke.check("may not be transferred securely" in b.js("document.querySelector('dialog').textContent"), "send asks for confirmation")
+        click_button(b, "Send key by email anyway")
         b.wait("[...document.querySelectorAll('.flash-ok')].some(x => x.textContent.includes('Email sent'))")
         mail = [body for to, _, body in srv.blocks() if to == "bob@partner.org"][-1]
         smoke.check(f"#k={key}" in mail, "key-in-link delivery: link in the email carries the key")

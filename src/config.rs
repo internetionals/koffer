@@ -168,6 +168,20 @@ pub struct ServeArgs {
     /// File containing the SMTP password.
     #[arg(long, env = "OSSFS_SMTP_PASSWORD_FILE")]
     pub smtp_password_file: Option<PathBuf>,
+    /// DNSSEC-validating resolver (ip:port or host:port) used to check whether recipient
+    /// domains support DANE before encryption keys are emailed. Defaults to the
+    /// first nameserver in /etc/resolv.conf. Its AD flag is trusted, so it must
+    /// be reached over a trusted path (e.g. a local Unbound container).
+    #[arg(long, env = "OSSFS_DNS_RESOLVER")]
+    pub dns_resolver: Option<String>,
+    /// Consider the domains of OSSFS_ALLOWED_USERS secure for emailing keys
+    /// (typically delivered to an internal mail server).
+    #[arg(long, env = "OSSFS_SECURE_ALLOWED_USER_DOMAINS", default_value_t = false, action = clap::ArgAction::Set)]
+    pub secure_allowed_user_domains: bool,
+    /// Additional domains/wildcards considered secure for emailing keys even
+    /// without DANE, e.g. "partner.org,*.gov.example".
+    #[arg(long, env = "OSSFS_SECURE_MAIL_DOMAINS", default_value = "")]
+    pub secure_mail_domains: String,
     #[arg(long, env = "OSSFS_SMTP_FROM", default_value = "Secure File Transfer <noreply@localhost>")]
     pub smtp_from: String,
 

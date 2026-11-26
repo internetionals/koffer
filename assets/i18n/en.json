@@ -239,5 +239,22 @@
   "key.download": "Download key file",
   "key.file": "Encryption key for file transfer {code} ({site})\nRecipient: {recipient}\n\nKey:  {key}\nLink: {link}\n\nAnyone with this key and access to the transfer can decrypt its files. Keep it safe.\n",
   "form.max_downloads_invite_hint": "How often each uploaded file may be downloaded by others than you (the uploader, if allowed, and the notification address).",
-  "dl.no_streaming": "This browser cannot stream large encrypted downloads (service workers are unavailable, e.g. in private browsing). Please use a regular browser window."
+  "dl.no_streaming": "This browser cannot stream large encrypted downloads (service workers are unavailable, e.g. in private browsing). Please use a regular browser window.",
+  "dane.checking": "Checking how securely email reaches this recipient…",
+  "dane.dane": "The mail servers of {domain} use DANE: the email with the key is transferred over verified TLS (provided the sending mail server enforces DANE).",
+  "dane.trusted.allowed_user_domain": "{domain} is your own organisation's mail domain and is configured as secure.",
+  "dane.trusted.secure_domain": "{domain} is configured as a secure mail domain.",
+  "dane.warn_title": "The email with the key may not be transferred securely",
+  "dane.reason.no_dnssec": "The domain {domain} (or its mail servers) is not protected by DNSSEC, so DANE cannot be used. The email may be delivered without verified TLS encryption.",
+  "dane.reason.no_tlsa": "The mail servers of {domain} do not publish DANE (TLSA) records, so it cannot be verified that the email is transferred over TLS to the right server.",
+  "dane.reason.partial_tlsa": "Only some of the mail servers of {domain} publish DANE (TLSA) records; the email may be delivered via a server without verified TLS.",
+  "dane.reason.null_mx": "The domain {domain} does not accept email.",
+  "dane.reason.no_domain": "The domain {domain} does not exist.",
+  "dane.reason.lookup_failed": "The secure mail transfer of {domain} could not be checked (DNS lookup failed).",
+  "dane.reason.no_resolver": "The service cannot check secure mail transfer (no DNS resolver configured).",
+  "dane.advice": "Anyone who intercepts the email can decrypt the files. Consider sending the key yourself through another channel.",
+  "dane.ack": "I understand the risk and want to send the key by email anyway",
+  "dane.ack_required": "Confirm that you want to send the key by email anyway, or choose to send the key yourself.",
+  "dane.send_anyway": "Send key by email anyway",
+  "error.insecure_key_delivery": "The email with the key may not be transferred securely."
 }

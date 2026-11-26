@@ -239,5 +239,22 @@
   "key.download": "Sleutelbestand downloaden",
   "key.file": "Sleutel voor bestandsoverdracht {code} ({site})\nOntvanger: {recipient}\n\nSleutel: {key}\nLink:    {link}\n\nIedereen met deze sleutel en toegang tot de overdracht kan de bestanden ontsleutelen. Bewaar hem goed.\n",
   "form.max_downloads_invite_hint": "Hoe vaak elk geüpload bestand mag worden gedownload door anderen dan jij (de uploader, indien toegestaan, en het meldingsadres).",
-  "dl.no_streaming": "Deze browser kan grote versleutelde downloads niet streamen (service workers zijn niet beschikbaar, bijv. in een privévenster). Gebruik een normaal browservenster."
+  "dl.no_streaming": "Deze browser kan grote versleutelde downloads niet streamen (service workers zijn niet beschikbaar, bijv. in een privévenster). Gebruik een normaal browservenster.",
+  "dane.checking": "Controleren hoe veilig e-mail deze ontvanger bereikt…",
+  "dane.dane": "De mailservers van {domain} gebruiken DANE: de e-mail met de sleutel wordt via geverifieerde TLS verstuurd (mits de verzendende mailserver DANE afdwingt).",
+  "dane.trusted.allowed_user_domain": "{domain} is het maildomein van je eigen organisatie en is als veilig ingesteld.",
+  "dane.trusted.secure_domain": "{domain} is ingesteld als veilig maildomein.",
+  "dane.warn_title": "De e-mail met de sleutel wordt mogelijk niet veilig verstuurd",
+  "dane.reason.no_dnssec": "Het domein {domain} (of de mailservers ervan) is niet beveiligd met DNSSEC, waardoor DANE niet kan worden gebruikt. De e-mail kan zonder geverifieerde TLS-versleuteling worden afgeleverd.",
+  "dane.reason.no_tlsa": "De mailservers van {domain} publiceren geen DANE-records (TLSA); er kan niet worden gecontroleerd dat de e-mail via TLS bij de juiste server aankomt.",
+  "dane.reason.partial_tlsa": "Slechts een deel van de mailservers van {domain} publiceert DANE-records (TLSA); de e-mail kan via een server zonder geverifieerde TLS worden afgeleverd.",
+  "dane.reason.null_mx": "Het domein {domain} accepteert geen e-mail.",
+  "dane.reason.no_domain": "Het domein {domain} bestaat niet.",
+  "dane.reason.lookup_failed": "De veilige mailoverdracht naar {domain} kon niet worden gecontroleerd (DNS-opvraging mislukt).",
+  "dane.reason.no_resolver": "De dienst kan veilige mailoverdracht niet controleren (geen DNS-resolver ingesteld).",
+  "dane.advice": "Iedereen die de e-mail onderschept, kan de bestanden ontsleutelen. Overweeg de sleutel zelf via een ander kanaal te versturen.",
+  "dane.ack": "Ik begrijp het risico en wil de sleutel toch per e-mail versturen",
+  "dane.ack_required": "Bevestig dat je de sleutel toch per e-mail wilt versturen, of kies ervoor de sleutel zelf te versturen.",
+  "dane.send_anyway": "Sleutel toch per e-mail versturen",
+  "error.insecure_key_delivery": "De e-mail met de sleutel wordt mogelijk niet veilig verstuurd."
 }

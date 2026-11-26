@@ -31,6 +31,7 @@ pub struct AppState {
     pub limiter: RateLimiter,
     pub validate_tx: tokio::sync::mpsc::UnboundedSender<String>,
     pub theme: Theme,
+    pub mailsec: crate::dane::MailSecurity,
 }
 
 pub type St = State<Arc<AppState>>;
@@ -386,6 +387,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/auth/verify", post(api_auth::verify_login))
         .route("/auth/logout", post(api_auth::logout))
         .route("/me", get(api_auth::me))
+        .route("/mail-security", get(api_ctx::mail_security))
         .route("/contexts", get(api_ctx::list).post(api_ctx::create))
         .route("/contexts/{code}", get(api_ctx::get_owned).patch(api_ctx::update).delete(api_ctx::delete))
         .route("/contexts/{code}/notify", post(api_ctx::notify_recipient))

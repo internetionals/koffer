@@ -202,6 +202,48 @@
     } catch (e) { flash(errText(e)); }
   }
 
+  // ------------------------------------------------------------------ key-by-email transport security (DANE)
+  const mailSecCache = new Map();
+  async function mailSecurity(email) {
+    if (!mailSecCache.has(email)) mailSecCache.set(email, api('GET', '/mail-security?email=' + encodeURIComponent(email)).catch(() => null));
+    return mailSecCache.get(email);
+  }
+  function mailSecText(v) {
+    if (!v) return { ok: false, text: t('dane.reason.lookup_failed') };
+    if (v.status === 'dane') return { ok: true, text: t('dane.dane', { domain: v.domain }) };
+    if (v.status === 'trusted') return { ok: true, text: t('dane.trusted.' + v.reason, { domain: v.domain }) };
+    return { ok: false, text: t('dane.reason.' + v.reason, { domain: v.domain }) };
+  }
+  // Status line shown wherever the key is about to be emailed.
+  function mailSecBox(v) {
+    const m = mailSecText(v);
+    return h('div', { class: 'banner ' + (m.ok ? 'banner-ok' : 'banner-warn') },
+      m.ok ? null : h('div', { class: 'strong' }, t('dane.warn_title')), m.text, m.ok ? null : h('div', { class: 'small' }, t('dane.advice')));
+  }
+  // Ask the owner to confirm sending a key by email although the transport is not verified secure.
+  function confirmInsecureKeyMail(email) {
+    return new Promise(async (resolve) => {
+      const v = await mailSecurity(email);
+      const dlg = h('dialog', { class: 'dialog' },
+        h('h2', { class: 'danger' }, t('dane.warn_title')),
+        h('p', {}, mailSecText(v).text), h('p', {}, t('dane.advice')),
+        h('div', { class: 'actions' },
+          h('button', { class: 'btn', onclick: () => { dlg.close(); resolve(false); } }, t('common.cancel')),
+          h('button', { class: 'btn btn-danger', onclick: () => { dlg.close(); resolve(true); } }, t('dane.send_anyway'))));
+      dlg.addEventListener('close', () => { dlg.remove(); resolve(false); });
+      document.body.append(dlg);
+      dlg.showModal();
+    });
+  }
+  // Run fn(accept); if the server refuses because of an unverified key email, ask and retry.
+  async function withKeyMailConfirm(email, fn) {
+    try { return await fn(false); } catch (e) {
+      if (!(e instanceof ApiError) || e.code !== 'insecure_key_delivery') throw e;
+      if (!(await confirmInsecureKeyMail(email))) return undefined;
+      return fn(true);
+    }
+  }
+
   // ------------------------------------------------------------------ create form
   function field(label, input, hint) {
     const id = input.id || ('f' + Math.random().toString(36).slice(2));
@@ -238,10 +280,29 @@
     const e2e = h('input', { type: 'checkbox', checked: p.e2e_default });
     const kdEmail = h('input', { type: 'radio', name: 'kd', value: 'email', checked: true });
     const kdManual = h('input', { type: 'radio', name: 'kd', value: 'manual' });
+    const secBox = h('div', {});
+    const ack = h('input', { type: 'checkbox' });
+    const ackBox = h('label', { class: 'ack', hidden: true }, ack, ' ', t('dane.ack'));
     const kdBox = h('div', { class: 'subfield', hidden: !p.e2e_default },
-      h('label', {}, kdEmail, ' ', t('form.key_email')), h('label', {}, kdManual, ' ', t('form.key_manual')),
+      h('label', {}, kdEmail, ' ', t('form.key_email')), secBox, ackBox, h('label', {}, kdManual, ' ', t('form.key_manual')),
       h('div', { class: 'hint' }, t('form.key_hint')));
-    e2e.addEventListener('change', () => { kdBox.hidden = !e2e.checked; });
+    let secVerdict = null;
+    // Inform the owner (as soon as possible) how securely the key email would travel.
+    async function updateSec() {
+      clear(secBox); ackBox.hidden = true; ack.checked = false; secVerdict = null;
+      if (!e2e.checked || !kdEmail.checked || !recipient.checkValidity() || !recipient.value) return;
+      const email = recipient.value.trim().toLowerCase();
+      secBox.append(h('div', { class: 'hint' }, t('dane.checking')));
+      const v = await mailSecurity(email);
+      if (recipient.value.trim().toLowerCase() !== email) return;
+      secVerdict = v;
+      clear(secBox).append(mailSecBox(v));
+      ackBox.hidden = !!(v && v.status !== 'unverified') || kind !== 'invite';
+    }
+    e2e.addEventListener('change', () => { kdBox.hidden = !e2e.checked; updateSec(); });
+    kdEmail.addEventListener('change', updateSec);
+    kdManual.addEventListener('change', updateSec);
+    recipient.addEventListener('change', updateSec);
     const allowDl = h('input', { type: 'checkbox' });
     const allowDel = h('input', { type: 'checkbox' });
     const allowRep = h('input', { type: 'checkbox' });
@@ -272,11 +333,17 @@
             body.key_delivery = kdManual.checked ? 'manual' : 'email';
             if (body.key_delivery === 'email' && isInvite) body.key = key;
           }
+          if (isInvite && e2e.checked && kdEmail.checked && !ackBox.hidden && !ack.checked) {
+            flash(t('dane.ack_required')); return;
+          }
+          body.accept_insecure_key_delivery = ack.checked;
           if (isInvite) {
             Object.assign(body, { max_files: Number(maxFiles.value), quota_bytes: quota.bytes(), allow_download: allowDl.checked, allow_delete: allowDel.checked, allow_replace: allowRep.checked, notify_email: notify.value });
           }
           body.max_downloads = Number(maxDl.value);
-          const ctx = await api('POST', '/contexts', body);
+          const ctx = await withKeyMailConfirm(body.recipient_email, (accept) =>
+            api('POST', '/contexts', { ...body, accept_insecure_key_delivery: body.accept_insecure_key_delivery || accept }));
+          if (!ctx) return;
           if (key) keyStore.set(ctx.code, key);
           sessionStorage.setItem('ossfs.created', ctx.code);
           nav('/c/' + ctx.code);
@@ -550,14 +617,23 @@
       if (view.kind === 'invite') { body.max_files = Number(maxFiles.value); body.quota_bytes = quota.bytes(); }
       body.max_downloads = Number(maxDl.value);
       if (sendMail.checked) { body.send = true; if (view.e2e && view.key_delivery === 'email') body.key = state.key; }
-      try { await api('PATCH', `/contexts/${code}`, body); flash(t('owner.saved'), 'ok'); refresh(box, code); } catch (err) { flash(errText(err)); }
+      try {
+        const r = await withKeyMailConfirm(view.recipient_email, (accept) => api('PATCH', `/contexts/${code}`, { ...body, accept_insecure_key_delivery: accept }));
+        if (r) { flash(t('owner.saved'), 'ok'); refresh(box, code); }
+      } catch (err) { flash(errText(err)); }
     }
     async function notify() {
       if (view.e2e && view.key_delivery === 'email' && !state.keyOk) { flash(t('owner.key_needed')); return; }
       try {
-        await api('POST', `/contexts/${code}/notify`, { key: view.e2e && view.key_delivery === 'email' ? state.key : null });
+        const r = await withKeyMailConfirm(view.recipient_email, (accept) => api('POST', `/contexts/${code}/notify`,
+          { key: view.e2e && view.key_delivery === 'email' ? state.key : null, accept_insecure_key_delivery: accept }));
+        if (!r) return;
         flash(t('owner.sent', { email: view.recipient_email }), 'ok'); sessionStorage.removeItem('ossfs.created'); refresh(box, code);
       } catch (err) { flash(errText(err)); }
+    }
+    const secLine = h('div', { class: 'notify-sec' });
+    if (view.e2e && view.key_delivery === 'email' && view.access_open) {
+      mailSecurity(view.recipient_email).then((v) => secLine.append(mailSecBox(v)));
     }
     const notifyBlock = h('div', { class: 'notify-block' },
       view.notified_at ? h('p', { class: 'muted' }, t('owner.notified_at', { date: fmtDate(view.notified_at) }))
@@ -565,7 +641,7 @@
       h('button', { class: 'btn ' + (view.notified_at ? '' : 'btn-primary'), onclick: notify, disabled: !view.access_open }, t(view.notified_at ? 'owner.resend' : 'owner.send')));
     return h('div', { class: 'card owner' },
       h('h2', {}, t('owner.title')),
-      notifyBlock,
+      notifyBlock, secLine,
       h('form', { class: 'form', onsubmit: save },
         h('div', { class: 'grid2' }, field(t('form.access_until'), access), field(t('form.expires_at'), expires)),
         field(t('form.max_downloads'), maxDl, t('owner.downloads_hint')),

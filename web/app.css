@@ -112,3 +112,7 @@ details.sha code { display: block; font-size: .75rem; margin-top: .25rem; }
 .lang { padding: .3rem .4rem; }
 .actions.start { justify-content: flex-start; }
 .keyvalue { margin: .5rem 0; font-size: 1.05rem; padding: .5rem; background: var(--card); border-radius: 6px; user-select: all; }
+.banner-ok { background: var(--ok-bg); color: var(--ok); }
+.subfield .banner { margin: .25rem 0 .5rem; font-weight: 400; }
+.ack { font-weight: 600; margin-bottom: .5rem; }
+.notify-sec .banner { font-weight: 400; }

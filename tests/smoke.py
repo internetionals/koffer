@@ -8,6 +8,7 @@ Starts the service on a random port with a temporary data directory, no SMTP
 exercises login, shares, invites, chunked uploads, validation, downloads,
 limits, security headers and encryption at rest.
 """
+import base64
 import hashlib
 import http.cookiejar
 import json
@@ -88,6 +89,9 @@ class Server:
             "OSSFS_NOTIFY_DELAY": "1s",
             "OSSFS_CLEANUP_INTERVAL": "1s",
             "OSSFS_LOG": "info",
+            "OSSFS_DNS_RESOLVER": "127.0.0.1:9",  # unreachable: DANE cannot be verified
+            "OSSFS_SECURE_MAIL_DOMAINS": "trusted.example",
+            "OSSFS_SECURE_ALLOWED_USER_DOMAINS": "true",
         })
         if key:
             env["OSSFS_MASTER_KEY_FILE"] = os.path.join(tmp, "master.key")
@@ -155,6 +159,12 @@ def upload(c, code, name, data, e2e_salt=None):
                             headers={"X-Chunk-Sha256": hashlib.sha256(chunk).hexdigest(), "Content-Type": "application/octet-stream"})
         assert st == 204, (st, body)
     return c.req("POST", f"/api/uploads/{up['id']}/complete", {"sha256": hashlib.sha256(data).hexdigest()})[:2]
+
+
+def key_check(key):
+    import hmac
+    raw = base64.urlsafe_b64decode(key + "=" * (-len(key) % 4))
+    return base64.urlsafe_b64encode(hmac.new(raw, b"ossfs-key-check-v1", hashlib.sha256).digest()).rstrip(b"=").decode()
 
 
 def wait_validation(c, code, fid, timeout=10):
@@ -319,6 +329,33 @@ def main():
         owner.req("PUT", f"/api/uploads/{up_['id']}/chunks/0", ct, headers={"X-Chunk-Sha256": hashlib.sha256(ct).hexdigest()})
         st, body, _ = owner.req("POST", f"/api/uploads/{up_['id']}/complete", {"sha256": hashlib.sha256(ct).hexdigest(), "e2e_meta": "AAAA"})
         check(st == 201 and body["validation"] == "skipped_e2e", "e2e file stored, validation skipped")
+
+        print("key by email / DANE")
+        for email, status, reason in [("bob@partner.org", "unverified", "lookup_failed"),
+                                      ("x@trusted.example", "trusted", "secure_domain"),
+                                      ("colleague@example.com", "trusted", "allowed_user_domain")]:
+            st, v, _ = owner.req("GET", f"/api/mail-security?email={email}")
+            check(st == 200 and (v["status"], v["reason"]) == (status, reason), f"mail security {email}: {status}/{reason}")
+        key = base64.urlsafe_b64encode(os.urandom(32)).rstrip(b"=").decode()
+        kc = key_check(key)
+        before = len(owner.req("GET", "/api/contexts")[1]["contexts"])
+        inv_req = {"kind": "invite", "recipient_email": "bob@partner.org", "e2e": True, "key_check": kc,
+                   "key_delivery": "email", "key": key, "send": True}
+        st, body, _ = owner.req("POST", "/api/contexts", inv_req)
+        check(st == 409 and body["error"] == "insecure_key_delivery" and body["message"] == "lookup_failed",
+              "emailing a key to an unverified domain needs acknowledgement")
+        check(len(owner.req("GET", "/api/contexts")[1]["contexts"]) == before, "nothing created without acknowledgement")
+        st, body, _ = owner.req("POST", "/api/contexts", dict(inv_req, accept_insecure_key_delivery=True))
+        check(st == 201 and any(f"#k={key}" in b for to, _, b in srv.blocks() if to == "bob@partner.org"), "sent after acknowledgement")
+        st, body, _ = owner.req("POST", "/api/contexts", dict(inv_req, recipient_email="x@trusted.example"))
+        check(st == 201, "no acknowledgement needed for a secure domain")
+        st, sh, _ = owner.req("POST", "/api/contexts", dict(inv_req, kind="share", send=False))
+        st, body, _ = owner.req("POST", f"/api/contexts/{sh['code']}/notify", {"key": key})
+        check(st == 409, "share notification with key also needs acknowledgement")
+        st, body, _ = owner.req("POST", f"/api/contexts/{sh['code']}/notify", {"key": key, "accept_insecure_key_delivery": True})
+        check(st == 200, "share notification sent after acknowledgement")
+        log = open(srv.log_path).read()
+        check("key_email_insecure_acknowledged" in log and "reason=lookup_failed" in log, "acknowledgement recorded in audit log")
 
         print("cleanup")
         owner.req("DELETE", f"/api/contexts/{code}")

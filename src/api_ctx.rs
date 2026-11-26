@@ -242,6 +242,8 @@ pub struct CtxInput {
     revoked: Option<bool>,
     /// Only used to put the key in the email; never stored.
     key: Option<String>,
+    /// The owner was warned that the key email is not DANE protected and chose to send anyway.
+    accept_insecure_key_delivery: Option<bool>,
     /// Send the invitation/share email right away.
     send: Option<bool>,
 }
@@ -356,6 +358,7 @@ pub async fn create(st: St, headers: HeaderMap, Json(inp): Json<CtxInput>) -> Ap
         if key_check_of(key).as_deref() != key_check.as_deref() {
             return Err(bad("invalid_key", "key does not match key check"));
         }
+        check_key_mail(&st, &recipient, inp.accept_insecure_key_delivery.unwrap_or(false)).await?;
     }
 
     let id = uuid::Uuid::new_v4().to_string();
@@ -421,7 +424,7 @@ pub async fn create(st: St, headers: HeaderMap, Json(inp): Json<CtxInput>) -> Ap
     st.db.audit(&owner, Some(&id), &format!("create_{kind}"), &format!("recipient={recipient} e2e={e2e}")).await;
     let ctx = load_by_code(&st, &code).await?;
     if inp.send.unwrap_or(false) {
-        send_recipient_mail(&st, &ctx, inp.key.as_deref()).await?;
+        send_recipient_mail(&st, &ctx, inp.key.as_deref(), inp.accept_insecure_key_delivery.unwrap_or(false)).await?;
     }
     let ctx = load_by_code(&st, &code).await?;
     let view = context_view(&st, &ctx, &Role::Owner(owner)).await?;
@@ -498,6 +501,10 @@ pub async fn update(st: St, headers: HeaderMap, Path(code): Path<String>, Json(i
         compile_user_regex(v).map_err(|m| bad("invalid_regex", m))?;
         ctx.filename_regex = v.clone();
     }
+    if inp.send.unwrap_or(false) && ctx.e2e && ctx.key_delivery.as_deref() == Some("email") {
+        // Check before saving so a warning does not leave a half applied update.
+        check_key_mail(&st, &ctx.recipient_email, inp.accept_insecure_key_delivery.unwrap_or(false)).await?;
+    }
     let c2 = ctx.clone();
     st.db
         .call(move |c| {
@@ -532,7 +539,7 @@ pub async fn update(st: St, headers: HeaderMap, Path(code): Path<String>, Json(i
         .await?;
     st.db.audit(&owner, Some(&ctx.id), "update", &changes.join(" ")).await;
     if inp.send.unwrap_or(false) {
-        send_recipient_mail(&st, &ctx, inp.key.as_deref()).await?;
+        send_recipient_mail(&st, &ctx, inp.key.as_deref(), inp.accept_insecure_key_delivery.unwrap_or(false)).await?;
     }
     let ctx = load_by_code(&st, &code).await?;
     Ok(Json(context_view(&st, &ctx, &Role::Owner(owner)).await?))
@@ -580,6 +587,8 @@ pub async fn delete(st: St, headers: HeaderMap, Path(code): Path<String>) -> Api
 #[derive(Deserialize)]
 pub struct NotifyInput {
     key: Option<String>,
+    #[serde(default)]
+    accept_insecure_key_delivery: bool,
 }
 
 pub async fn notify_recipient(
@@ -593,9 +602,37 @@ pub async fn notify_recipient(
     if !ctx.guest_access_open() {
         return Err(bad("access_closed", "access period is over or revoked; extend it first"));
     }
-    send_recipient_mail(&st, &ctx, inp.key.as_deref()).await?;
+    send_recipient_mail(&st, &ctx, inp.key.as_deref(), inp.accept_insecure_key_delivery).await?;
     let ctx = load_by_code(&st, &code).await?;
     Ok(Json(context_view(&st, &ctx, &Role::Owner(owner)).await?))
+}
+
+#[derive(Deserialize)]
+pub struct MailSecurityQuery {
+    email: String,
+}
+
+/// How securely an email (with an encryption key) would reach this recipient.
+pub async fn mail_security(
+    st: St,
+    headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<MailSecurityQuery>,
+) -> ApiResult<Json<crate::dane::Verdict>> {
+    let st = st.0;
+    let user = require_user(&st, &headers).await?;
+    limit(&st, format!("mailsec:{user}"), 120, 600)?;
+    let email = normalize_email(&q.email).ok_or_else(|| bad("invalid_email", "invalid email address"))?;
+    Ok(Json(st.mailsec.check(&email, &st.cfg.allowed_users).await))
+}
+
+/// Refuse to email a key over a path that is not known to be secure, unless
+/// the owner explicitly accepted the risk after being warned.
+async fn check_key_mail(st: &Arc<AppState>, recipient: &str, accepted: bool) -> ApiResult<crate::dane::Verdict> {
+    let v = st.mailsec.check(recipient, &st.cfg.allowed_users).await;
+    if !v.is_secure() && !accepted {
+        return Err(err(StatusCode::CONFLICT, "insecure_key_delivery", v.reason));
+    }
+    Ok(v)
 }
 
 pub fn fmt_time(ts: i64) -> String {
@@ -613,7 +650,7 @@ pub fn fmt_size(b: i64) -> String {
     if i == 0 { format!("{b} B") } else { format!("{v:.1} {}", units[i]) }
 }
 
-async fn send_recipient_mail(st: &Arc<AppState>, ctx: &Ctx, key: Option<&str>) -> ApiResult<()> {
+async fn send_recipient_mail(st: &Arc<AppState>, ctx: &Ctx, key: Option<&str>, accept_insecure: bool) -> ApiResult<()> {
     let key_in_link = ctx.e2e && ctx.key_delivery.as_deref() == Some("email");
     let mut link = format!("{}/c/{}", st.cfg.base_url, ctx.code);
     if key_in_link {
@@ -621,6 +658,10 @@ async fn send_recipient_mail(st: &Arc<AppState>, ctx: &Ctx, key: Option<&str>) -
         if key_check_of(key).as_deref() != ctx.key_check.as_deref() {
             return Err(bad("invalid_key", "the encryption key is required to send the email"));
         }
+        let v = check_key_mail(st, &ctx.recipient_email, accept_insecure).await?;
+        let detail = format!("recipient={} status={:?} reason={} mx={}", ctx.recipient_email, v.status, v.reason, v.mx.join(","));
+        let action = if v.is_secure() { "key_email" } else { "key_email_insecure_acknowledged" };
+        st.db.audit(&ctx.owner_email, Some(&ctx.id), action, &detail).await;
         link.push_str("#k=");
         link.push_str(key.trim());
     }

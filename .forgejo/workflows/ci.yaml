@@ -14,17 +14,19 @@
 # Every build first runs the checks and unit tests (ci/check.sh), then builds
 # the image from the Containerfile and runs the smoke and browser tests against
 # the binary taken out of that image. Only then are tags pushed. Pull requests
-# from forks are built and tested but not published (they get no secrets).
+# from forks are built and tested but not published (Forgejo gives them no
+# OIDC token either).
 # cleanup.yaml removes the tags of deleted branches and closed pull requests.
 #
 # Needs a runner with the label `docker` whose Podman (or Docker) socket is
-# mounted into job containers (forgejo-runner: container.docker_host), and,
-# under the repository's Settings → Actions:
-#   Secrets:   PACKAGES_TOKEN   access token with write:package; without it the
-#                               job's own token is used, which must then be
-#                               allowed to write packages
-#   Variables: PACKAGES_USER    owner of PACKAGES_TOKEN (default: the owner of
-#                               this repository)
+# mounted into job containers (forgejo-runner: container.docker_host).
+#
+# Publishing authenticates with an authorized integration of the repository
+# owner (user settings → Authorized Integrations; see ci/oidc-token.sh), not a
+# stored token: type Forgejo Actions (Local), source repository this one,
+# workflow ci.yaml, with write:package and access to all (or public)
+# resources. Its audience is PUBLISH_AUDIENCE below. Package permissions don't
+# work with access limited to specific repositories.
 name: CI
 
 on:
@@ -41,9 +43,13 @@ concurrency:
   group: ci-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   cancel-in-progress: true
 
+env:
+  PUBLISH_AUDIENCE: u:1:45c1a132-b4ff-4bc3-bd4d-8701eb82054e
+
 jobs:
   build:
     runs-on: docker
+    enable-openid-connect: true
     container:
       image: docker.io/library/rust:trixie
     env:
@@ -88,9 +94,11 @@ jobs:
         env:
           FORGEJO_URL: ${{ github.server_url }}
           REPOSITORY: ${{ github.repository }}
-          TOKEN: ${{ secrets.PACKAGES_TOKEN || github.token }}
-          REGISTRY_USER: ${{ vars.PACKAGES_USER }}
-        run: ci/registry.sh push "$LOCAL_IMAGE" $TAGS
+        run: |
+          TOKEN=$(ci/oidc-token.sh "$PUBLISH_AUDIENCE")
+          echo "::add-mask::$TOKEN"
+          export TOKEN
+          ci/registry.sh push "$LOCAL_IMAGE" $TAGS
 
       # The image lives on the runner's Podman, not in this job container.
       - name: Remove the local image

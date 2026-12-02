@@ -4,12 +4,13 @@
 #   pull request closed     pr-<number>       (merged or not)
 #   daily, and by hand      every branch-* and pr-* tag whose branch is gone
 #                           or whose pull request is no longer open, in case an
-#                           event was missed (runner down, fork without secrets)
+#                           event was missed (runner down)
 #
 # Release tags and latest are never removed.
 #
-# Uses the same PACKAGES_TOKEN secret as ci.yaml; the sweep also reads the
-# branches and pull requests, so that token needs read:repository as well.
+# Authenticates with the authorized integration of UPDATE_AUDIENCE (see
+# update-deps.yaml and ci/oidc-token.sh), which needs write:package and, for
+# the sweep's list of branches and pull requests, read:repository.
 name: Clean up images
 
 on:
@@ -25,21 +26,27 @@ on:
         type: boolean
         default: false
 
+env:
+  UPDATE_AUDIENCE: u:1:046eb884-7d05-4490-9275-43d391f20447
+
 concurrency:
   group: image-cleanup
   cancel-in-progress: false
 
 jobs:
   cleanup:
-    # Only branch deletions; deleting a tag leaves its image alone.
-    if: github.event_name != 'delete' || github.event.ref_type == 'branch'
+    # Only branch deletions; deleting a tag leaves its image alone. Pull
+    # requests from forks have no image (and get no OIDC token).
+    if: >-
+      (github.event_name != 'delete' || github.event.ref_type == 'branch') &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: docker
+    enable-openid-connect: true
     container:
       image: docker.io/library/rust:trixie
     env:
       FORGEJO_URL: ${{ github.server_url }}
       REPOSITORY: ${{ github.repository }}
-      TOKEN: ${{ secrets.PACKAGES_TOKEN || github.token }}
       DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
     steps:
       # The scripts of the default branch: a deleted branch can't be checked out.
@@ -53,6 +60,12 @@ jobs:
         run: |
           apt-get update -qq
           apt-get install -qq -y --no-install-recommends jq >/dev/null
+
+      - name: Get a token
+        run: |
+          token=$(ci/oidc-token.sh "$UPDATE_AUDIENCE")
+          echo "::add-mask::$token"
+          echo "TOKEN=$token" >> "$GITHUB_ENV"
 
       - name: Delete the tag of the deleted branch
         if: github.event_name == 'delete'

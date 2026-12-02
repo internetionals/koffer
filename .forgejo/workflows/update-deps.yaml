@@ -14,10 +14,15 @@
 # The branch is rebuilt from main on every run, so don't push your own commits
 # to it: fix-ups go on main, or on a branch of your own.
 #
-# Needs secret DEPS_TOKEN: an access token limited to this repository, with
-# write:repository. The job's built-in token can push but isn't allowed to open
-# pull requests here. Pushes made with DEPS_TOKEN also start the pull request's
-# checks (ci.yaml); pushes made with the built-in token start nothing.
+# Pushes and opens the pull request with an authorized integration of the
+# repository owner (user settings → Authorized Integrations; see
+# ci/oidc-token.sh), whose audience is UPDATE_AUDIENCE below: type Forgejo
+# Actions (Local), source repository this one, with write:repository (pushing
+# and pull requests) and, for cleanup.yaml which shares it, write:package with
+# access to all (or public) resources. Leave its workflow empty or allow both
+# update-deps.yaml and cleanup.yaml. Its pushes count as the owner's, so
+# unlike pushes with the job's built-in token they should start the pull
+# request's checks (ci.yaml).
 name: Update dependencies
 
 on:
@@ -36,21 +41,19 @@ env:
   BRANCH: deps/update
   BASE: main
   CI: "true"
+  UPDATE_AUDIENCE: u:1:046eb884-7d05-4490-9275-43d391f20447
 
 jobs:
   update:
     runs-on: docker
+    enable-openid-connect: true
     container:
       image: docker.io/library/rust:trixie
     steps:
       - name: Check out
-        env:
-          TOKEN: ${{ secrets.DEPS_TOKEN || github.token }}
         run: |
           git init -q .
           git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
-          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
-          git config "http.${{ github.server_url }}/.extraheader" "Authorization: basic $auth"
           git fetch -q --depth 2 origin "$BASE"
           git checkout -q -B "$BASE" FETCH_HEAD
 
@@ -96,6 +99,13 @@ jobs:
         id: push
         if: steps.update.outputs.changed
         run: |
+          # The token is valid for an hour: fetched here, after the tests.
+          token=$(ci/oidc-token.sh "$UPDATE_AUDIENCE")
+          echo "::add-mask::$token"
+          echo "TOKEN=$token" >> "$GITHUB_ENV"
+          auth=$(printf 'oidc:%s' "$token" | base64 -w0)
+          echo "::add-mask::$auth"
+          git config "http.${{ github.server_url }}/.extraheader" "Authorization: basic $auth"
           git config user.name "Forgejo Actions"
           git config user.email "actions@noreply.${GITHUB_SERVER_URL#*://}"
           git switch -q -C "$BRANCH"
@@ -119,10 +129,6 @@ jobs:
 
       - name: Open or update pull request
         if: steps.update.outputs.changed
-        env:
-          TOKEN: ${{ secrets.DEPS_TOKEN || github.token }}
-          HAS_DEPS_TOKEN: ${{ secrets.DEPS_TOKEN != '' }}
-          PUSHED: ${{ steps.push.outputs.pushed }}
         run: |
           python3 - <<'EOF'
           import json, os, urllib.error, urllib.request
@@ -135,7 +141,7 @@ jobs:
               req = urllib.request.Request(
                   api + path, method=method,
                   data=body and json.dumps(body).encode(),
-                  headers={"Authorization": f"token {env['TOKEN']}", "Content-Type": "application/json"})
+                  headers={"Authorization": f"Bearer {env['TOKEN']}", "Content-Type": "application/json"})
               try:
                   with urllib.request.urlopen(req) as r:
                       return json.load(r) if r.status != 204 else None
@@ -173,8 +179,4 @@ jobs:
                   if not pr:
                       raise
                   update(pr)
-
-          if env.get("PUSHED") == "true" and env.get("HAS_DEPS_TOKEN") != "true":
-              print("::warning::Pushed without DEPS_TOKEN, so the pull request's CI does not start by "
-                    "itself; set the DEPS_TOKEN secret, or start CI on the branch by hand.")
           EOF

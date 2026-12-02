@@ -72,6 +72,8 @@ case $cmd in
     # request instead of being stored on the runner.
     authfile=$(mktemp)
     trap 'rm -f "$authfile"' EXIT
+    # podman refuses an empty auth file (mktemp creates one): start from {}.
+    echo '{}' >"$authfile"
     printf '%s' "$TOKEN" | $PODMAN login --authfile "$authfile" -u "$user" --password-stdin "$host"
     for tag in "$@"; do
       $PODMAN push --authfile "$authfile" "$local_image" "docker://$image:$tag"

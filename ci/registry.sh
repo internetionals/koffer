@@ -36,7 +36,14 @@ call() { # call <method> <path> → body on stdout; fails on HTTP errors
 # Forgejo's registry sends clients to its public URL to log in, so the image
 # is named after that host, not after the address this job reaches it at.
 if [ -z "${REGISTRY:-}" ]; then
-  REGISTRY=$(call GET "/repos/$REPOSITORY" | jq -r '.html_url')
+  # Anonymously first: a public repository needs no token for this, and a
+  # token for packages only (write:package) may not read repositories.
+  REGISTRY=$(curl -fsS "$api/repos/$REPOSITORY" 2>/dev/null | jq -r '.html_url // empty') || true
+  [ -n "$REGISTRY" ] || REGISTRY=$(call GET "/repos/$REPOSITORY" | jq -r '.html_url // empty') || true
+  if [ -z "$REGISTRY" ]; then
+    echo "Can't read the public URL of $REPOSITORY (set REGISTRY, or give the token read:repository)." >&2
+    exit 1
+  fi
   REGISTRY=${REGISTRY#*://}
   REGISTRY=${REGISTRY%%/*}
 fi

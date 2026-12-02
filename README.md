@@ -250,15 +250,19 @@ publish scripts used by the workflows in `.forgejo/workflows/`).
 
 ### Images and releases
 
-CI builds the image on every push and pull request, tests the binary in it (`ci/check.sh`, then
-`ci/build-image.sh` and `ci/test-binary.sh`, which also run locally) and publishes it to the
-container registry at `code.i10s.nl/internetionals/koffer`:
+CI builds the image on every push to `main` and every pull request, tests the binary in it
+(`ci/check.sh`, then `ci/build-image.sh` and `ci/test-binary.sh`, which also run locally) and
+publishes it to the container registry at `code.i10s.nl/internetionals/koffer`:
 
 | Source                  | Image tag                                               |
 |-------------------------|---------------------------------------------------------|
-| branch `feature/x`      | `branch-feature-x` (removed when the branch is deleted) |
+| branch `main`           | `branch-main`                                           |
 | pull request #12        | `pr-12` (removed when the pull request is closed)       |
 | release tag `v1.2.3`    | `v1.2.3`, and `latest` for the highest non-pre-release  |
+
+Other branches are built through their pull request. To build one without a pull request, start
+*CI* by hand on that branch (Actions → CI → Run workflow): that publishes `branch-<branch>`, which
+is removed again when the branch is deleted.
 
 To release: set `version` in `Cargo.toml` (and `Cargo.lock`, e.g. with `cargo check`), merge that,
 then publish a release in Forgejo with the tag `v<version>`. A tag that doesn't match `Cargo.toml`

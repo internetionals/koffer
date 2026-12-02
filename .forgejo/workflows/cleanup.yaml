@@ -8,9 +8,10 @@
 #
 # Release tags and latest are never removed.
 #
-# Authenticates with the authorized integration of UPDATE_AUDIENCE (see
-# update-deps.yaml and ci/oidc-token.sh), which needs write:package and, for
-# the sweep's list of branches and pull requests, read:repository.
+# Authenticates with the same authorized integration as ci.yaml (see there
+# and ci/oidc-token.sh): write:package only, so its workflow restriction must
+# allow cleanup.yaml as well. The sweep reads the branches and pull requests
+# anonymously (this repository is public).
 name: Clean up images
 
 on:
@@ -27,7 +28,7 @@ on:
         default: false
 
 env:
-  UPDATE_AUDIENCE: u:1:046eb884-7d05-4490-9275-43d391f20447
+  PUBLISH_AUDIENCE: u:1:45c1a132-b4ff-4bc3-bd4d-8701eb82054e
 
 concurrency:
   group: image-cleanup
@@ -63,7 +64,7 @@ jobs:
 
       - name: Get a token
         run: |
-          token=$(ci/oidc-token.sh "$UPDATE_AUDIENCE")
+          token=$(ci/oidc-token.sh "$PUBLISH_AUDIENCE")
           echo "::add-mask::$token"
           echo "TOKEN=$token" >> "$GITHUB_ENV"
 

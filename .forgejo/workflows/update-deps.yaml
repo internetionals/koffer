@@ -18,10 +18,8 @@
 # repository owner (user settings → Authorized Integrations; see
 # ci/oidc-token.sh), whose audience is UPDATE_AUDIENCE below: type Forgejo
 # Actions (Local), source repository this one, with write:repository (pushing
-# and pull requests) and, for cleanup.yaml which shares it, write:package with
-# access to all (or public) resources. Leave its workflow empty or allow both
-# update-deps.yaml and cleanup.yaml. Its pushes count as the owner's, so
-# unlike pushes with the job's built-in token they should start the pull
+# and pull requests), limited to this repository. Its pushes count as the
+# owner's, so unlike pushes with the job's built-in token they start the pull
 # request's checks (ci.yaml).
 name: Update dependencies
 

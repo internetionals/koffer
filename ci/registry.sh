@@ -9,7 +9,8 @@
 # Environment:
 #   FORGEJO_URL     e.g. https://code.i10s.nl            (github.server_url)
 #   REPOSITORY      owner/repo, e.g. Internetionals/koffer (github.repository)
-#   TOKEN           access token with write:package (and read:repository for sweep)
+#   TOKEN           token with write:package (and, for the sweep of a private
+#                   repository, read:repository)
 #   REGISTRY_USER   user the token belongs to (default: the repository owner)
 #   PACKAGE         package name (default: the repository name)
 #   REGISTRY        registry host (default: the host of the repository's public
@@ -28,18 +29,31 @@ package=${PACKAGE:-$repo}
 user=${REGISTRY_USER:-$owner}
 api="${FORGEJO_URL%/}/api/v1"
 
-call() { # call <method> <path> → body on stdout; fails on HTTP errors
-  curl --fail-with-body --silent --show-error -X "$1" \
-    -H "Authorization: token $TOKEN" -H "Accept: application/json" "$api$2"
+request() { # request <token-or-empty> <method> <path> → body on stdout
+  body=$(mktemp)
+  status=$(curl --silent --show-error -o "$body" -w '%{http_code}' -X "$2" \
+    ${1:+-H} ${1:+"Authorization: token $1"} -H "Accept: application/json" "$api$3") ||
+    { rm -f "$body"; return 1; }
+  if [ "$status" -ge 400 ]; then
+    echo "$2 $3: HTTP $status $(head -c 500 "$body")" >&2
+    rm -f "$body"
+    return 1
+  fi
+  cat "$body"
+  rm -f "$body"
 }
+
+# With the token; fails on HTTP errors, showing the response.
+call() { request "$TOKEN" "$@"; }
+
+# Anonymously first: a public repository needs no token for this, and a token
+# for packages only may not read repositories. Then with the token.
+read_public() { request "" GET "$1" 2>/dev/null || call GET "$1"; }
 
 # Forgejo's registry sends clients to its public URL to log in, so the image
 # is named after that host, not after the address this job reaches it at.
 if [ -z "${REGISTRY:-}" ]; then
-  # Anonymously first: a public repository needs no token for this, and a
-  # token for packages only (write:package) may not read repositories.
-  REGISTRY=$(curl -fsS "$api/repos/$REPOSITORY" 2>/dev/null | jq -r '.html_url // empty') || true
-  [ -n "$REGISTRY" ] || REGISTRY=$(call GET "/repos/$REPOSITORY" | jq -r '.html_url // empty') || true
+  REGISTRY=$(read_public "/repos/$REPOSITORY" | jq -r '.html_url // empty') || true
   if [ -z "$REGISTRY" ]; then
     echo "Can't read the public URL of $REPOSITORY (set REGISTRY, or give the token read:repository)." >&2
     exit 1
@@ -51,11 +65,14 @@ host=$REGISTRY
 image=$(printf '%s/%s/%s' "$host" "$owner" "$package" | tr 'A-Z' 'a-z')
 
 # Fetches every page of a list endpoint as one JSON array.
-call_all() { # call_all <path-with-?>
+call_all() { # call_all call|read_public <path-with-?>
   page=1
   all='[]'
   while :; do
-    part=$(call GET "$1&limit=50&page=$page") || return 1
+    case $1 in
+      call) part=$(call GET "$2&limit=50&page=$page") || return 1 ;;
+      *) part=$(read_public "$2&limit=50&page=$page") || return 1 ;;
+    esac
     all=$(printf '%s\n%s\n' "$all" "$part" | jq -s 'add')
     [ "$(printf '%s' "$part" | jq length)" -lt 50 ] && break
     page=$((page + 1))
@@ -108,9 +125,9 @@ case $cmd in
 
   sweep)
     # Each listing on its own, so a failing API call stops the sweep.
-    packages=$(call_all "/packages/$owner?type=container&q=$package")
-    branches=$(call_all "/repos/$REPOSITORY/branches?")
-    open_prs=$(call_all "/repos/$REPOSITORY/pulls?state=open")
+    packages=$(call_all call "/packages/$owner?type=container&q=$package")
+    branches=$(call_all read_public "/repos/$REPOSITORY/branches?")
+    open_prs=$(call_all read_public "/repos/$REPOSITORY/pulls?state=open")
     tags=$(printf '%s' "$packages" | jq -r --arg p "$package" '.[] | select(.name == $p) | .version')
     branches=$(printf '%s' "$branches" | jq -r '.[].name')
     open_prs=$(printf '%s' "$open_prs" | jq -r '.[].number')

@@ -1,6 +1,6 @@
 # Build, test and publish the container image:
 #
-#   push to a branch        code.i10s.nl/internetionals/koffer:branch-<branch>
+#   push to main            code.i10s.nl/internetionals/koffer:branch-main
 #   pull request            code.i10s.nl/internetionals/koffer:pr-<number>
 #   release tag v1.2.3      code.i10s.nl/internetionals/koffer:v1.2.3, and :latest
 #                           when it is the highest release that is not a
@@ -24,14 +24,17 @@
 # Publishing authenticates with an authorized integration of the repository
 # owner (user settings → Authorized Integrations; see ci/oidc-token.sh), not a
 # stored token: type Forgejo Actions (Local), source repository this one,
-# workflow ci.yaml, with write:package and access to all (or public)
-# resources. Its audience is PUBLISH_AUDIENCE below. Package permissions don't
-# work with access limited to specific repositories.
+# workflows ci.yaml and cleanup.yaml (which shares it), with write:package and
+# access to all (or public) resources. Its audience is PUBLISH_AUDIENCE below.
+# Package permissions don't work with access limited to specific repositories.
+#
+# Other branches are built through their pull request (manually: Run workflow
+# on the branch, which publishes branch-<branch>).
 name: CI
 
 on:
   push:
-    branches: ["**"]
+    branches: [main]
     tags: ["v*"]
   pull_request:
     types: [opened, synchronize, reopened]

@@ -12,8 +12,11 @@
 #   TOKEN           access token with write:package (and read:repository for sweep)
 #   REGISTRY_USER   user the token belongs to (default: the repository owner)
 #   PACKAGE         package name (default: the repository name)
+#   REGISTRY        registry host (default: the host of the repository's public
+#                   URL, which can differ from FORGEJO_URL when the runner
+#                   reaches Forgejo at an internal address)
 #
-# The image is <host>/<owner>/<package> in lower case, e.g.
+# The image is <registry>/<owner>/<package> in lower case, e.g.
 # code.i10s.nl/internetionals/koffer.
 set -eu
 cd "$(dirname "$0")/.."
@@ -23,15 +26,22 @@ owner=${REPOSITORY%%/*}
 repo=${REPOSITORY#*/}
 package=${PACKAGE:-$repo}
 user=${REGISTRY_USER:-$owner}
-host=${FORGEJO_URL#*://}
-host=${host%%/*}
-image=$(printf '%s/%s/%s' "$host" "$owner" "$package" | tr 'A-Z' 'a-z')
 api="${FORGEJO_URL%/}/api/v1"
 
 call() { # call <method> <path> → body on stdout; fails on HTTP errors
   curl --fail-with-body --silent --show-error -X "$1" \
     -H "Authorization: token $TOKEN" -H "Accept: application/json" "$api$2"
 }
+
+# Forgejo's registry sends clients to its public URL to log in, so the image
+# is named after that host, not after the address this job reaches it at.
+if [ -z "${REGISTRY:-}" ]; then
+  REGISTRY=$(call GET "/repos/$REPOSITORY" | jq -r '.html_url')
+  REGISTRY=${REGISTRY#*://}
+  REGISTRY=${REGISTRY%%/*}
+fi
+host=$REGISTRY
+image=$(printf '%s/%s/%s' "$host" "$owner" "$package" | tr 'A-Z' 'a-z')
 
 # Fetches every page of a list endpoint as one JSON array.
 call_all() { # call_all <path-with-?>

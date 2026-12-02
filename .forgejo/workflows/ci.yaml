@@ -76,7 +76,7 @@ jobs:
 
       - name: Build image
         env:
-          IMAGE_SOURCE: ${{ github.server_url }}/${{ github.repository }}
+          IMAGE_SOURCE: ${{ github.event.repository.html_url }}
           IMAGE_VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
         run: ci/build-image.sh "$LOCAL_IMAGE"
 

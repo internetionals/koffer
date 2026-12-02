@@ -41,7 +41,7 @@ case $ref in
     crate=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
     if [ "v$crate" != "$tag" ]; then
       echo "Release tag $tag does not match the version in Cargo.toml ($crate):" \
-        "bump the version (and Cargo.lock) before tagging." >&2
+        "make releases with the Release workflow, which sets it." >&2
       exit 1
     fi
     echo "$tag"

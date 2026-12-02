@@ -264,9 +264,12 @@ Other branches are built through their pull request. To build one without a pull
 *CI* by hand on that branch (Actions → CI → Run workflow): that publishes `branch-<branch>`, which
 is removed again when the branch is deleted.
 
-To release: set `version` in `Cargo.toml` (and `Cargo.lock`, e.g. with `cargo check`), merge that,
-then publish a release in Forgejo with the tag `v<version>`. A tag that doesn't match `Cargo.toml`
-fails the build, so the git tag, the image tag and `koffer --version` always agree.
+To release: Actions → *Release* → Run workflow. It raises the patch version by default (or minor,
+major, or an exact version such as `1.2.0-rc.1`), sets it in `Cargo.toml` and `Cargo.lock`, runs the
+checks, commits and tags `v<version>` on `main`, and creates the release in Forgejo with the commits
+since the previous one. The tag then builds and publishes the image. Don't create releases or tags
+by hand: a tag that doesn't match `Cargo.toml` fails the build, so the git tag, the image tag and
+`koffer --version` always agree.
 
 Every Monday a workflow updates `Cargo.lock`, runs all tests and, when they pass, opens or refreshes
 the pull request from `deps/update`. Updates that need a change in `Cargo.toml` are listed there.

@@ -43,10 +43,19 @@ if git ls-remote --exit-code --tags "${TAGS_REMOTE:-origin}" "refs/tags/v$versio
 fi
 
 if [ "$version" != "$current" ]; then
-  # Only the package's own version: the first `version = ` line, in [package].
+  # The version itself: the first `version = ` line of the top Cargo.toml, in
+  # [package] or [workspace.package], not those of dependencies.
   awk -v v="$version" '!done && /^version = "/ { $0 = "version = \"" v "\""; done = 1 } { print }' \
     Cargo.toml > Cargo.toml.new
   mv Cargo.toml.new Cargo.toml
+  # In a workspace, the crates' dependencies on each other (path = "...") name
+  # the version too: `x = { version = "1.2.3", path = "../x" }`.
+  git ls-files '*Cargo.toml' | while read -r manifest; do
+    awk -v old="\"$current\"" -v new="\"$version\"" '
+      /path *= *"/ && index($0, "version = " old) { sub("version = " old, "version = " new) }
+      { print }' "$manifest" > "$manifest.new"
+    if cmp -s "$manifest" "$manifest.new"; then rm "$manifest.new"; else mv "$manifest.new" "$manifest"; fi
+  done
   cargo update --workspace --quiet
 fi
 echo "$version"

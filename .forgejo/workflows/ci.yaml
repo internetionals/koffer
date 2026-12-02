@@ -1,0 +1,101 @@
+# Build, test and publish the container image:
+#
+#   push to a branch        code.i10s.nl/internetionals/koffer:branch-<branch>
+#   pull request            code.i10s.nl/internetionals/koffer:pr-<number>
+#   release tag v1.2.3      code.i10s.nl/internetionals/koffer:v1.2.3, and :latest
+#                           when it is the highest release that is not a
+#                           pre-release (v1.2.3-rc.1)
+#
+# A release in Forgejo always has a tag: publishing a release with a new tag
+# creates it, and that push of the tag starts this workflow. The tag must
+# match the version in Cargo.toml (see ci/image-tags.sh), otherwise the build
+# fails and no image is published.
+#
+# Every build first runs the checks and unit tests (ci/check.sh), then builds
+# the image from the Containerfile and runs the smoke and browser tests against
+# the binary taken out of that image. Only then are tags pushed. Pull requests
+# from forks are built and tested but not published (they get no secrets).
+# cleanup.yaml removes the tags of deleted branches and closed pull requests.
+#
+# Needs a runner with the label `docker` whose Podman (or Docker) socket is
+# mounted into job containers (forgejo-runner: container.docker_host), and,
+# under the repository's Settings → Actions:
+#   Secrets:   PACKAGES_TOKEN   access token with write:package; without it the
+#                               job's own token is used, which must then be
+#                               allowed to write packages
+#   Variables: PACKAGES_USER    owner of PACKAGES_TOKEN (default: the owner of
+#                               this repository)
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+# A newer push to the same branch or pull request replaces a running build.
+# (Each release tag is its own group, so release builds are never replaced.)
+concurrency:
+  group: ci-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: docker
+    container:
+      image: docker.io/library/rust:trixie
+    env:
+      CI: "true"
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      # Images are published for everything but pull requests from forks.
+      PUBLISH: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    steps:
+      # Plain git instead of actions/checkout: the image has no Node.js, and
+      # the repository is public. Tags are fetched for the `latest` decision.
+      - name: Check out
+        run: |
+          git init -q .
+          git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+
+      - name: Install tools
+        run: ci/setup.sh
+
+      - name: Choose image tags
+        run: |
+          tags=$(ci/image-tags.sh "${{ github.ref }}" "$PR_NUMBER" | tr '\n' ' ')
+          echo "TAGS=$tags" >> "$GITHUB_ENV"
+          echo "LOCAL_IMAGE=localhost/koffer-ci:${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_ENV"
+          echo "Image tags: $tags"
+
+      - name: Checks and unit tests
+        run: ci/check.sh
+
+      - name: Build image
+        env:
+          IMAGE_SOURCE: ${{ github.server_url }}/${{ github.repository }}
+          IMAGE_VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+        run: ci/build-image.sh "$LOCAL_IMAGE"
+
+      - name: Smoke and browser tests
+        run: ci/test-binary.sh target/ci/koffer
+
+      - name: Publish
+        if: env.PUBLISH == 'true'
+        env:
+          FORGEJO_URL: ${{ github.server_url }}
+          REPOSITORY: ${{ github.repository }}
+          TOKEN: ${{ secrets.PACKAGES_TOKEN || github.token }}
+          REGISTRY_USER: ${{ vars.PACKAGES_USER }}
+        run: ci/registry.sh push "$LOCAL_IMAGE" $TAGS
+
+      # The image lives on the runner's Podman, not in this job container.
+      - name: Remove the local image
+        if: always()
+        run: |
+          . ci/podman.sh
+          $PODMAN rmi --ignore "$LOCAL_IMAGE" >/dev/null
+          $PODMAN image prune --force >/dev/null

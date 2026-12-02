@@ -1,5 +1,8 @@
 target
 .git
+.forgejo
+.github
+ci
 tests
 deploy
 secrets

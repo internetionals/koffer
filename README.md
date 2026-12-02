@@ -245,7 +245,27 @@ python3 tests/browser.py       # UI test in headless Firefox (WebDriver BiDi): E
 ```
 
 Layout: `src/` (backend), `web/` (SPA, embedded with `include_str!`), `assets/` (email templates and
-translations, embedded), `deploy/` (proxy, Kubernetes, validator examples).
+translations, embedded), `deploy/` (proxy, Kubernetes, validator examples), `ci/` (build, test and
+publish scripts used by the workflows in `.forgejo/workflows/`).
+
+### Images and releases
+
+CI builds the image on every push and pull request, tests the binary in it (`ci/check.sh`, then
+`ci/build-image.sh` and `ci/test-binary.sh`, which also run locally) and publishes it to the
+container registry at `code.i10s.nl/internetionals/koffer`:
+
+| Source                  | Image tag                                               |
+|-------------------------|---------------------------------------------------------|
+| branch `feature/x`      | `branch-feature-x` (removed when the branch is deleted) |
+| pull request #12        | `pr-12` (removed when the pull request is closed)       |
+| release tag `v1.2.3`    | `v1.2.3`, and `latest` for the highest non-pre-release  |
+
+To release: set `version` in `Cargo.toml` (and `Cargo.lock`, e.g. with `cargo check`), merge that,
+then publish a release in Forgejo with the tag `v<version>`. A tag that doesn't match `Cargo.toml`
+fails the build, so the git tag, the image tag and `koffer --version` always agree.
+
+Every Monday a workflow updates `Cargo.lock`, runs all tests and, when they pass, opens or refreshes
+the pull request from `deps/update`. Updates that need a change in `Cargo.toml` are listed there.
 
 ## License
 

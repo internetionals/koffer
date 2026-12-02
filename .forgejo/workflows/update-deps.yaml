@@ -1,0 +1,180 @@
+# Weekly: update the Rust dependencies to the newest compatible versions
+# (Cargo.lock), run the same checks and tests as ci.yaml with them (checks,
+# unit tests, image build, smoke and browser tests), and open (or refresh) a
+# pull request from the `deps/update` branch. Nothing happens when everything
+# is current or a test fails. The pull request also lists the direct
+# dependencies with a newer, incompatible release: those need a change in
+# Cargo.toml by hand.
+#
+# The base images (rust:1-alpine in the Containerfile) follow their tags, and
+# every build pulls a newer one when there is one. This job also refreshes the
+# job image the workflows run in (rust:trixie), which the runner otherwise
+# keeps as it first pulled it.
+#
+# The branch is rebuilt from main on every run, so don't push your own commits
+# to it: fix-ups go on main, or on a branch of your own.
+#
+# Needs secret DEPS_TOKEN: an access token limited to this repository, with
+# write:repository. The job's built-in token can push but isn't allowed to open
+# pull requests here. Pushes made with DEPS_TOKEN also start the pull request's
+# checks (ci.yaml); pushes made with the built-in token start nothing.
+name: Update dependencies
+
+on:
+  schedule:
+    - cron: "37 5 * * 1" # Mondays 05:37 UTC
+  workflow_dispatch:
+
+# One update run at a time: a run started while another is busy (schedule plus
+# a manual dispatch, or a re-run) waits for it instead of racing it on the
+# branch and the pull request.
+concurrency:
+  group: update-deps
+  cancel-in-progress: false
+
+env:
+  BRANCH: deps/update
+  BASE: main
+  CI: "true"
+
+jobs:
+  update:
+    runs-on: docker
+    container:
+      image: docker.io/library/rust:trixie
+    steps:
+      - name: Check out
+        env:
+          TOKEN: ${{ secrets.DEPS_TOKEN || github.token }}
+        run: |
+          git init -q .
+          git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git config "http.${{ github.server_url }}/.extraheader" "Authorization: basic $auth"
+          git fetch -q --depth 2 origin "$BASE"
+          git checkout -q -B "$BASE" FETCH_HEAD
+
+      - name: Install tools
+        run: ci/setup.sh
+
+      - name: Refresh the job image for the next runs
+        run: |
+          . ci/podman.sh
+          $PODMAN pull --quiet docker.io/library/rust:trixie
+
+      - name: Update dependencies
+        id: update
+        run: |
+          ci/update-deps.sh > /tmp/summary.md
+          cat /tmp/summary.md
+          if git diff --quiet; then
+            echo "Everything is up to date."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checks and unit tests
+        if: steps.update.outputs.changed
+        run: ci/check.sh
+
+      - name: Build image
+        if: steps.update.outputs.changed
+        run: ci/build-image.sh "localhost/koffer-ci:deps-${{ github.run_id }}"
+
+      - name: Smoke and browser tests
+        if: steps.update.outputs.changed
+        run: ci/test-binary.sh target/ci/koffer
+
+      - name: Remove the local image
+        if: always() && steps.update.outputs.changed
+        run: |
+          . ci/podman.sh
+          $PODMAN rmi --ignore "localhost/koffer-ci:deps-${{ github.run_id }}" >/dev/null
+          $PODMAN image prune --force >/dev/null
+
+      - name: Push branch
+        id: push
+        if: steps.update.outputs.changed
+        run: |
+          git config user.name "Forgejo Actions"
+          git config user.email "actions@noreply.${GITHUB_SERVER_URL#*://}"
+          git switch -q -C "$BRANCH"
+          git commit -q -a -m "Update dependencies" -m "$(cat /tmp/summary.md)"
+
+          if git fetch -q --depth=2 origin "$BRANCH" 2>/dev/null; then
+            remote=$(git rev-parse FETCH_HEAD)
+            # Same updates on top of the same base: leave the branch (and the
+            # pull request's checks) alone.
+            if git diff --quiet "$remote" HEAD &&
+               [ "$(git rev-parse "$remote^" 2>/dev/null)" = "$(git rev-parse HEAD^)" ]; then
+              echo "$BRANCH already has these updates on top of the current $BASE."
+              exit 0
+            fi
+            # Replace the branch only if nobody pushed to it since we looked.
+            git push -q --force-with-lease="$BRANCH:$remote" origin "$BRANCH"
+          else
+            git push -q origin "$BRANCH"
+          fi
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Open or update pull request
+        if: steps.update.outputs.changed
+        env:
+          TOKEN: ${{ secrets.DEPS_TOKEN || github.token }}
+          HAS_DEPS_TOKEN: ${{ secrets.DEPS_TOKEN != '' }}
+          PUSHED: ${{ steps.push.outputs.pushed }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, urllib.error, urllib.request
+
+          env = os.environ
+          api = f"{env['GITHUB_SERVER_URL']}/api/v1/repos/{env['GITHUB_REPOSITORY']}"
+          branch, base = env["BRANCH"], env["BASE"]
+
+          def call(method, path, body=None):
+              req = urllib.request.Request(
+                  api + path, method=method,
+                  data=body and json.dumps(body).encode(),
+                  headers={"Authorization": f"token {env['TOKEN']}", "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      return json.load(r) if r.status != 204 else None
+              except urllib.error.HTTPError as e:
+                  raise RuntimeError(f"{method} {path}: {e.code} {e.read().decode()}") from None
+
+          body = (
+              "Dependency updates found by the weekly *Update dependencies* workflow.\n\n"
+              + open("/tmp/summary.md").read()
+              + "\nWith these versions the checks, unit tests, image build, smoke test and "
+                "browser test pass. The *CI* check on this pull request runs them again and "
+                "publishes the image as `pr-<number>`."
+          )
+
+          # Forgejo may report head.ref as refs/pull/<n>/head; head.label is
+          # always the branch name.
+          def find_open():
+              return next((pr for pr in call("GET", "/pulls?state=open&limit=50")
+                           if pr["base"]["ref"] == base and branch in (pr["head"]["label"], pr["head"]["ref"])), None)
+
+          def update(pr):
+              call("PATCH", f"/pulls/{pr['number']}", {"body": body})
+              print(f"Updated {pr['html_url']}")
+
+          pr = find_open()
+          if pr:
+              update(pr)
+          else:
+              try:
+                  pr = call("POST", "/pulls", {"head": branch, "base": base, "title": "Update dependencies", "body": body})
+                  print(f"Opened {pr['html_url']}")
+              except RuntimeError:
+                  # Opened by someone else in the meantime: update that one.
+                  pr = find_open()
+                  if not pr:
+                      raise
+                  update(pr)
+
+          if env.get("PUSHED") == "true" and env.get("HAS_DEPS_TOKEN") != "true":
+              print("::warning::Pushed without DEPS_TOKEN, so the pull request's CI does not start by "
+                    "itself; set the DEPS_TOKEN secret, or start CI on the branch by hand.")
+          EOF

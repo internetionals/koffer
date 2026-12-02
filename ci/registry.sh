@@ -1,0 +1,123 @@
+#!/bin/sh
+# The image in the Forgejo container registry: push tags, delete tags, and
+# sweep away the tags of branches and pull requests that are gone.
+#
+#   ci/registry.sh push <local-image> <tag>...
+#   ci/registry.sh delete <tag>...
+#   ci/registry.sh sweep              DRY_RUN=1 only lists what it would delete
+#
+# Environment:
+#   FORGEJO_URL     e.g. https://code.i10s.nl            (github.server_url)
+#   REPOSITORY      owner/repo, e.g. Internetionals/koffer (github.repository)
+#   TOKEN           access token with write:package (and read:repository for sweep)
+#   REGISTRY_USER   user the token belongs to (default: the repository owner)
+#   PACKAGE         package name (default: the repository name)
+#
+# The image is <host>/<owner>/<package> in lower case, e.g.
+# code.i10s.nl/internetionals/koffer.
+set -eu
+cd "$(dirname "$0")/.."
+
+: "${FORGEJO_URL:?}" "${REPOSITORY:?}" "${TOKEN:?TOKEN (a token with write:package) is not set}"
+owner=${REPOSITORY%%/*}
+repo=${REPOSITORY#*/}
+package=${PACKAGE:-$repo}
+user=${REGISTRY_USER:-$owner}
+host=${FORGEJO_URL#*://}
+host=${host%%/*}
+image=$(printf '%s/%s/%s' "$host" "$owner" "$package" | tr 'A-Z' 'a-z')
+api="${FORGEJO_URL%/}/api/v1"
+
+call() { # call <method> <path> → body on stdout; fails on HTTP errors
+  curl --fail-with-body --silent --show-error -X "$1" \
+    -H "Authorization: token $TOKEN" -H "Accept: application/json" "$api$2"
+}
+
+# Fetches every page of a list endpoint as one JSON array.
+call_all() { # call_all <path-with-?>
+  page=1
+  all='[]'
+  while :; do
+    part=$(call GET "$1&limit=50&page=$page") || return 1
+    all=$(printf '%s\n%s\n' "$all" "$part" | jq -s 'add')
+    [ "$(printf '%s' "$part" | jq length)" -lt 50 ] && break
+    page=$((page + 1))
+  done
+  printf '%s\n' "$all"
+}
+
+delete_tag() {
+  if [ -n "${DRY_RUN:-}" ]; then
+    echo "Would delete $image:$1"
+    return
+  fi
+  status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' -X DELETE \
+    -H "Authorization: token $TOKEN" "$api/packages/$owner/container/$package/$1")
+  case $status in
+    204) echo "Deleted $image:$1" ;;
+    404) echo "$image:$1 does not exist (any more)" ;;
+    *) echo "Deleting $image:$1 failed: HTTP $status" >&2; return 1 ;;
+  esac
+}
+
+cmd=${1:-}
+[ $# -gt 0 ] && shift
+case $cmd in
+  push)
+    local_image=${1:?usage: ci/registry.sh push <local-image> <tag>...}
+    shift
+    [ $# -gt 0 ] || { echo "No tags to push." >&2; exit 1; }
+    . ci/podman.sh
+    # Credentials stay in this job: with a remote podman they travel with each
+    # request instead of being stored on the runner.
+    authfile=$(mktemp)
+    trap 'rm -f "$authfile"' EXIT
+    printf '%s' "$TOKEN" | $PODMAN login --authfile "$authfile" -u "$user" --password-stdin "$host"
+    for tag in "$@"; do
+      $PODMAN push --authfile "$authfile" "$local_image" "docker://$image:$tag"
+      echo "Pushed $image:$tag"
+    done
+    # Show the package with the repository (once is enough; later calls fail
+    # harmlessly because it is linked already).
+    call POST "/packages/$owner/container/$package/-/link/$repo" >/dev/null 2>&1 || true
+    ;;
+
+  delete)
+    [ $# -gt 0 ] || { echo "usage: ci/registry.sh delete <tag>..." >&2; exit 1; }
+    for tag in "$@"; do delete_tag "$tag"; done
+    ;;
+
+  sweep)
+    # Each listing on its own, so a failing API call stops the sweep.
+    packages=$(call_all "/packages/$owner?type=container&q=$package")
+    branches=$(call_all "/repos/$REPOSITORY/branches?")
+    open_prs=$(call_all "/repos/$REPOSITORY/pulls?state=open")
+    tags=$(printf '%s' "$packages" | jq -r --arg p "$package" '.[] | select(.name == $p) | .version')
+    branches=$(printf '%s' "$branches" | jq -r '.[].name')
+    open_prs=$(printf '%s' "$open_prs" | jq -r '.[].number')
+    # Without branches the listing went wrong (there is always a default
+    # branch): don't take that as "every branch is gone".
+    if [ -z "$branches" ]; then
+      echo "No branches found; not sweeping." >&2
+      exit 1
+    fi
+    keep=$(
+      for b in $branches; do ci/branch-tag.sh "$b"; done
+      for n in $open_prs; do echo "pr-$n"; done
+    )
+    failed=0
+    for tag in $tags; do
+      case $tag in
+        branch-* | pr-*)
+          printf '%s\n' "$keep" | grep -qxF "$tag" || delete_tag "$tag" || failed=1
+          ;;
+      esac
+    done
+    exit $failed
+    ;;
+
+  *)
+    echo "usage: ci/registry.sh push|delete|sweep ..." >&2
+    exit 1
+    ;;
+esac

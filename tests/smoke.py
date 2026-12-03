@@ -400,6 +400,39 @@ def main():
         check(any("u1@partner.org, u2@partner.org" in subj for _, subj in srv.mails_to("alice@example.com")),
               "upload notification names all uploaders")
 
+        print("without email verification")
+        st, me, _ = owner.req("GET", "/api/me")
+        check(me["policy"]["verification_optional"], "the option is offered")
+        st, nv, _ = owner.req("POST", "/api/lockers", {"kind": "share", "recipient_email": "nv@partner.org",
+                                                        "require_verification": False, "max_downloads": 1})
+        check(st == 201 and nv["require_verification"] is False, "share without verification created")
+        nvcode = nv["code"]
+        st, nf = upload(owner, nvcode, "nv.txt", b"open to the code")
+        wait_validation(owner, nvcode, nf["id"])
+        a1, a2 = Client(srv.base), Client(srv.base)
+        st, v, _ = a1.req("POST", f"/api/c/{nvcode}/open", {})
+        check(st == 200 and v["role"] == "recipient" and v["email"] == "anonymous" and "recipients" not in v,
+              "opened with the code alone, as the shared anonymous recipient")
+        st, v, _ = a2.req("POST", f"/api/c/{nvcode}/open", {})
+        st1, _, _ = a1.req("POST", f"/api/c/{nvcode}/files/{nf['id']}/ticket", {})
+        st2, body, _ = a2.req("POST", f"/api/c/{nvcode}/files/{nf['id']}/ticket", {})
+        check(st1 == 200 and st2 == 403 and body["error"] == "download_limit", "everyone without verification shares one download allowance")
+        st, _, _ = owner.req("POST", f"/api/c/{nvcode}/files/{nf['id']}/ticket", {})
+        check(st == 200, "the owner is not limited")
+        st, _, _ = a1.req("PATCH", f"/api/lockers/{nvcode}", {"require_verification": True})
+        check(st == 401, "changing settings needs the owner's login")
+        st, v, _ = owner.req("PATCH", f"/api/lockers/{nvcode}", {"require_verification": True})
+        st2, _, _ = a1.req("GET", f"/api/c/{nvcode}")
+        st3, body, _ = Client(srv.base).req("POST", f"/api/c/{nvcode}/open", {})
+        check(st == 200 and v["require_verification"] and st2 == 401 and body.get("verify"),
+              "turning verification on ends anonymous access")
+        st, niv, _ = owner.req("POST", "/api/lockers", {"kind": "invite", "recipient_email": "nv@partner.org", "require_verification": False})
+        g = Client(srv.base)
+        g.req("POST", f"/api/c/{niv['code']}/open", {})
+        st, body = upload(g, niv["code"], "anon.txt", b"from someone with the code")
+        st2, v, _ = owner.req("GET", f"/api/lockers/{niv['code']}")
+        check(st == 201 and [f["uploaded_by"] for f in v["files"]] == ["anonymous"], "request without verification accepts uploads")
+
         print("key by email / DANE")
         for email, status, reason in [("bob@partner.org", "unverified", "lookup_failed"),
                                       ("x@trusted.example", "trusted", "secure_domain"),
@@ -437,6 +470,20 @@ def main():
         check(st == 401, "logout")
     finally:
         srv.stop()
+
+    print("policy: verification cannot be turned off")
+    tmp2 = tempfile.mkdtemp(prefix="koffer-smoke-")
+    shutil.copy(os.path.join(tmp, "validate.sh"), tmp2)
+    srv2 = Server(tmp2, {"KOFFER_ALLOW_UNVERIFIED_LOCKERS": "false"}, key=False)
+    try:
+        owner = login(srv2, "alice@example.com")
+        st, me, _ = owner.req("GET", "/api/me")
+        check(not me["policy"]["verification_optional"], "the option is not offered")
+        st, body, _ = owner.req("POST", "/api/lockers", {"kind": "share", "recipient_email": "nv@partner.org", "require_verification": False})
+        check(st == 400 and body["error"] == "verification_mandatory", "a locker without verification is refused")
+    finally:
+        srv2.stop()
+        shutil.rmtree(tmp2)
 
     print("restart")
     open(os.path.join(tmp, "master.key"), "w").write(subprocess.check_output([BIN, "generate-key"]).decode())

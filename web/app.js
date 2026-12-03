@@ -384,6 +384,8 @@
       field(t('form.max_files'), maxFiles, t('form.max', { v: p.invite_max_max_files })),
       field(t('form.quota'), quota, t('form.max', { v: fmtSize(p.invite_max_quota) })));
     allowUp.addEventListener('change', () => { upLimits.hidden = !allowUp.checked; });
+    // On by default; off lets anyone with the code in as one shared anonymous recipient.
+    const reqVerify = h('input', { type: 'checkbox', checked: true });
     const notify = h('input', { type: 'email', placeholder: me.email });
     const exts = h('input', { value: p.extensions_default === '*' ? '' : p.extensions_default, placeholder: t('form.ext_any') });
     const regex = h('input', { value: p.filename_regex_default, class: 'mono' });
@@ -422,6 +424,7 @@
             Object.assign(body, { allow_upload: true, max_files: Number(maxFiles.value), quota_bytes: quota.bytes() });
           }
           body.max_downloads = Number(maxDl.value);
+          if (p.verification_optional) body.require_verification = reqVerify.checked;
           const locker = await withKeyMailConfirm(body.recipients, (accept) =>
             api('POST', '/lockers', { ...body, accept_insecure_key_delivery: body.accept_insecure_key_delivery || accept }));
           if (!locker) return;
@@ -445,6 +448,7 @@
     check(t('form.e2e'), e2e, t('form.e2e_hint')), kdBox,
     h('details', { class: 'advanced' }, h('summary', {}, t('form.advanced')),
       field(t('form.max_downloads'), maxDl, t(isInvite ? 'form.max_downloads_invite_hint' : 'form.max_downloads_hint') + ' ' + t('form.max', { v: p.downloads_max })),
+      p.verification_optional ? check(t('form.require_verification'), reqVerify, t('form.require_verification_hint')) : null,
       isInvite ? [
         field(t('form.max_files'), maxFiles, t('form.max', { v: p.invite_max_max_files })),
         check(t('form.allow_download'), allowDl), check(t('form.allow_delete'), allowDel), check(t('form.allow_replace'), allowRep),
@@ -561,7 +565,9 @@
           h('dt', {}, t('locker.quota')), h('dd', {}, `${fmtSize(view.limits.used_bytes)} / ${fmtSize(view.limits.quota_bytes)}`),
         ] : null,
         view.kind === 'share' || view.perms.download ? [h('dt', {}, t('locker.max_downloads')), h('dd', {}, String(view.limits.max_downloads))] : null,
-        view.e2e ? [h('dt', {}, t('locker.encryption')), h('dd', {}, h('span', { class: 'badge badge-e2e' }, t('locker.e2e')))] : null));
+        view.e2e ? [h('dt', {}, t('locker.encryption')), h('dd', {}, h('span', { class: 'badge badge-e2e' }, t('locker.e2e')))] : null,
+        isOwner && view.require_verification === false
+          ? [h('dt', {}, t('locker.verification')), h('dd', {}, h('span', { class: 'badge badge-warn' }, t('locker.no_verification')))] : null));
 
     const banners = h('div', {});
     if (view.e2e && view.validation_enabled) banners.append(h('div', { class: 'banner banner-warn' }, t('locker.e2e_not_validated')));
@@ -756,6 +762,7 @@
     const maxFiles = h('input', { type: 'number', min: 1, value: view.limits.max_files || (p ? p.invite_default_max_files : 10), class: 'num' });
     const quota = sizeInput(view.limits.quota_bytes || (p ? p.invite_default_quota : 1024 ** 3), p ? p.invite_max_quota : Number.MAX_SAFE_INTEGER);
     const revoked = h('input', { type: 'checkbox', checked: view.revoked });
+    const reqVerify = h('input', { type: 'checkbox', checked: view.require_verification !== false });
     const allowUp = h('input', { type: 'checkbox', checked: view.allow_upload });
     const limitsBox = h('div', { class: 'grid2', hidden: view.kind === 'share' && !view.allow_upload },
       field(t('form.max_files'), maxFiles), field(t('form.quota'), quota));
@@ -770,6 +777,7 @@
       if (view.kind === 'share') body.allow_upload = allowUp.checked;
       if (view.kind === 'invite' || allowUp.checked) { body.max_files = Number(maxFiles.value); body.quota_bytes = quota.bytes(); }
       body.max_downloads = Number(maxDl.value);
+      if (p && p.verification_optional) body.require_verification = reqVerify.checked;
       if (sendMail.checked) { body.send = true; if (view.e2e && view.key_delivery === 'email') body.key = state.key; }
       try {
         const r = await withKeyMailConfirm(emailsOf(view), (accept) => api('PATCH', `/lockers/${code}`, { ...body, accept_insecure_key_delivery: accept }));
@@ -808,6 +816,7 @@
       h('form', { class: 'form', onsubmit: save },
         h('div', { class: 'grid2' }, field(t('form.access_until'), access), field(t('form.expires_at'), expires)),
         field(t('form.max_downloads'), maxDl, t('owner.downloads_hint')),
+        p && p.verification_optional ? check(t('form.require_verification'), reqVerify, t('form.require_verification_hint')) : null,
         view.kind === 'share' ? check(t('form.allow_upload'), allowUp, t('form.allow_upload_hint')) : null,
         limitsBox,
         check(t('owner.revoke'), revoked),

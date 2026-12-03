@@ -85,6 +85,8 @@ pub async fn resolve_role(st: &Arc<AppState>, headers: &HeaderMap, locker: &Lock
     if let Some(Principal::Guest { email, locker_id, role }) = guest(st, headers).await?
         && locker_id == locker.id
         && locker.guest_access_open()
+        // An anonymous session ends as soon as the locker requires verification (again).
+        && !(email == crate::api_auth::ANONYMOUS && verification_required(st, locker))
     {
         return Ok(Some(match role.as_str() {
             "notify" => Role::Notify(email),
@@ -92,6 +94,11 @@ pub async fn resolve_role(st: &Arc<AppState>, headers: &HeaderMap, locker: &Lock
         }));
     }
     Ok(None)
+}
+
+/// Whether external parties of this locker must verify their email address.
+pub fn verification_required(st: &AppState, locker: &Locker) -> bool {
+    st.cfg.args.require_recipient_verification && locker.require_verification
 }
 
 pub async fn load_by_code(st: &Arc<AppState>, code: &str) -> ApiResult<Locker> {
@@ -202,6 +209,7 @@ pub async fn locker_view(st: &Arc<AppState>, locker: &Locker, role: &Role) -> Ap
         o.insert("allow_delete".into(), json!(locker.allow_delete));
         o.insert("allow_replace".into(), json!(locker.allow_replace));
         o.insert("revoked".into(), json!(locker.revoked));
+        o.insert("require_verification".into(), json!(verification_required(st, locker)));
         o.insert("pending_recipients".into(), json!(pending(locker)));
     }
     Ok(v)
@@ -274,6 +282,8 @@ pub struct LockerInput {
     allow_delete: Option<bool>,
     allow_replace: Option<bool>,
     allow_upload: Option<bool>,
+    /// Off: anyone with the code opens the locker as one shared anonymous recipient.
+    require_verification: Option<bool>,
     allowed_extensions: Option<String>,
     filename_regex: Option<String>,
     revoked: Option<bool>,
@@ -324,6 +334,13 @@ fn check_notify(st: &AppState, owner: &str, v: &str) -> ApiResult<Option<String>
         return Err(bad("notify_not_allowed", "this notification address is not allowed"));
     }
     Ok(Some(e))
+}
+
+fn check_require_verification(st: &AppState, v: bool) -> ApiResult<bool> {
+    if !v && !st.cfg.args.allow_unverified_lockers {
+        return Err(bad("verification_mandatory", "email verification cannot be turned off on this server"));
+    }
+    Ok(v)
 }
 
 fn check_extensions(st: &AppState, v: &str) -> ApiResult<String> {
@@ -391,6 +408,7 @@ pub async fn create(st: St, headers: HeaderMap, Json(inp): Json<LockerInput>) ->
         allow_delete = inp.allow_delete.unwrap_or(false);
         allow_replace = inp.allow_replace.unwrap_or(false);
     }
+    let require_verification = check_require_verification(&st, inp.require_verification.unwrap_or(true))?;
     let exts = check_extensions(&st, inp.allowed_extensions.as_deref().unwrap_or(&a.allowed_extensions_default))?;
     let regex = inp.filename_regex.clone().unwrap_or_else(|| a.filename_regex_default.clone());
     compile_user_regex(&regex).map_err(|m| bad("invalid_regex", m))?;
@@ -426,8 +444,9 @@ pub async fn create(st: St, headers: HeaderMap, Json(inp): Json<LockerInput>) ->
                 tx.execute(
                     "INSERT INTO lockers(id, code, kind, owner_email, notify_email, lang, owner_lang, title, message,
                         created_at, access_until, expires_at, e2e, key_check, key_delivery, max_files, quota_bytes, max_downloads,
-                        allow_download, allow_delete, allow_replace, allowed_extensions, filename_regex, allow_upload)
-                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)",
+                        allow_download, allow_delete, allow_replace, allowed_extensions, filename_regex, allow_upload,
+                        require_verification)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)",
                     params![
                         id,
                         code,
@@ -452,7 +471,8 @@ pub async fn create(st: St, headers: HeaderMap, Json(inp): Json<LockerInput>) ->
                         allow_replace,
                         exts,
                         regex,
-                        allow_upload
+                        allow_upload,
+                        require_verification
                     ],
                 )?;
                 for r in &recipients {
@@ -473,7 +493,10 @@ pub async fn create(st: St, headers: HeaderMap, Json(inp): Json<LockerInput>) ->
             &owner,
             Some(&id),
             &format!("create_{kind}"),
-            &format!("recipients={} e2e={e2e} allow_upload={allow_upload}", recipients.join(",")),
+            &format!(
+                "recipients={} e2e={e2e} allow_upload={allow_upload} require_verification={require_verification}",
+                recipients.join(",")
+            ),
         )
         .await;
     let locker = load_by_code(&st, &code).await?;
@@ -578,6 +601,10 @@ pub async fn update(st: St, headers: HeaderMap, Path(code): Path<String>, Json(i
         locker.allow_delete = inp.allow_delete.unwrap_or(locker.allow_delete);
         locker.allow_replace = inp.allow_replace.unwrap_or(locker.allow_replace);
     }
+    if let Some(v) = inp.require_verification {
+        locker.require_verification = check_require_verification(&st, v)?;
+        changes.push(format!("require_verification={v}"));
+    }
     if let Some(v) = inp.max_downloads {
         locker.max_downloads = Some(bounded(v, a.downloads_max, "max downloads")?);
         changes.push(format!("max_downloads={v}"));
@@ -600,7 +627,7 @@ pub async fn update(st: St, headers: HeaderMap, Path(code): Path<String>, Json(i
             c.execute(
                 "UPDATE lockers SET expires_at=?2, access_until=?3, title=?4, message=?5, lang=?6, revoked=?7, notify_email=?8,
                     max_files=?9, quota_bytes=?10, max_downloads=?11, allow_download=?12, allow_delete=?13, allow_replace=?14,
-                    allowed_extensions=?15, filename_regex=?16, allow_upload=?17 WHERE id=?1",
+                    allowed_extensions=?15, filename_regex=?16, allow_upload=?17, require_verification=?18 WHERE id=?1",
                 params![
                     c2.id,
                     c2.expires_at,
@@ -618,7 +645,8 @@ pub async fn update(st: St, headers: HeaderMap, Path(code): Path<String>, Json(i
                     c2.allow_replace,
                     c2.allowed_extensions,
                     c2.filename_regex,
-                    c2.allow_upload
+                    c2.allow_upload,
+                    c2.require_verification
                 ],
             )?;
             if c2.revoked {

@@ -18,8 +18,8 @@ use crate::policy::normalize_email;
 use crate::web::*;
 
 const MAX_ATTEMPTS: i64 = 5;
-/// Identity of guests when recipient verification is disabled.
-const ANONYMOUS: &str = "anonymous";
+/// Identity of guests of a locker without email verification: all code holders share it.
+pub const ANONYMOUS: &str = "anonymous";
 
 #[derive(Deserialize)]
 pub struct OtpRequest {
@@ -166,6 +166,8 @@ pub async fn me(st: St, headers: HeaderMap) -> ApiResult<Response> {
             "e2e_default": a.e2e_default,
             "validation_enabled": st.validation_enabled(),
             "require_recipient_verification": a.require_recipient_verification,
+            // Whether the form offers "Require email verification" (on by default).
+            "verification_optional": a.require_recipient_verification && a.allow_unverified_lockers,
         }
     }))
     .into_response())
@@ -178,7 +180,7 @@ async fn load_locker(st: &Arc<AppState>, ip: &ClientIp, code: &str) -> ApiResult
 }
 
 /// Entering a code: either returns the locker (owner, already verified guest,
-/// or verification disabled) or asks for email verification.
+/// or verification disabled globally or for this locker) or asks for email verification.
 pub async fn open_locker(st: St, headers: HeaderMap, Extension(ip): Extension<ClientIp>, Path(code): Path<String>) -> ApiResult<Response> {
     let st = st.0;
     let locker = load_locker(&st, &ip, &code).await?;
@@ -188,7 +190,7 @@ pub async fn open_locker(st: St, headers: HeaderMap, Extension(ip): Extension<Cl
     if !locker.guest_access_open() {
         return Err(not_found());
     }
-    if st.cfg.args.require_recipient_verification {
+    if st.cfg.args.require_recipient_verification && locker.require_verification {
         return Ok(Json(json!({"verify": true, "code": locker.code})).into_response());
     }
     // Without verification it is unknown which recipient this is: all code holders share one identity.

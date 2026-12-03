@@ -17,7 +17,7 @@ and `O/0` and `I/L/1` treated as equal.
 
 - Passwordless login for authorized users (email OTP), restricted by address/domain patterns. The session lifetime is configurable (default 1h).
 - A locker can have **several recipients** (external parties, max. 20 by default). Each one is emailed separately, verifies their own address and has their own download allowance. Recipients can be added and removed later; removal ends their access immediately.
-- External parties open a locker with its code and then verify their email address with an OTP. This verification can be turned off.
+- External parties open a locker with its code and then verify their email address with an OTP. The owner can turn this off for a locker (advanced option "Require email verification", on by default): anyone with the code then gets in straight away, and they all share one download allowance per file. Changing the locker's settings still requires the owner's login. Admins can forbid turning it off, or turn verification off for every locker.
 - Every locker limits how often **each recipient** may download each file, so the service can't be used for mass distribution. Owner downloads are not counted.
 - Shares have downloads per file, an access period and a retention date. Access can be re-enabled later: raise the download count, extend the access period, or extend retention up to the hard limit. Optionally, recipients may **upload files back** into the same locker (collaboration). They can then delete or replace only their own uploads, their uploads have a quota and maximum number of files, and the owner is notified.
 - Requests have downloads per file, a quota and an access period, plus an optional maximum number of files. Optional settings: the uploader may download, delete or replace their files; the notification target (default: the owner); allowed extensions; a filename regex.
@@ -98,7 +98,8 @@ secret mount).
 | `KOFFER_ALLOWED_RECIPIENTS` | `*` | who files may be shared with or requested from |
 | `KOFFER_ALLOWED_NOTIFY_TARGETS` | `*` | allowed upload notification targets |
 | `KOFFER_SESSION_LIFETIME` / `KOFFER_OTP_LIFETIME` | `1h` / `10m` | login session and OTP lifetime |
-| `KOFFER_REQUIRE_RECIPIENT_VERIFICATION` | `true` | external parties must verify their email after entering the code. When off, everyone with the code shares one anonymous identity and one download allowance |
+| `KOFFER_REQUIRE_RECIPIENT_VERIFICATION` | `true` | external parties must verify their email after entering the code. When off, no locker asks for it: everyone with the code shares one anonymous identity and one download allowance |
+| `KOFFER_ALLOW_UNVERIFIED_LOCKERS` | `true` | owners may turn off email verification for a locker of theirs (with the same effect, for that locker only) |
 | `KOFFER_RETENTION_DEFAULT` / `_MAX` | `7d` / `30d` | default and hard limit for automatic file cleanup |
 | `KOFFER_ACCESS_DEFAULT` / `_MAX` | `7d` / `30d` | default and maximum external access period |
 | `KOFFER_INVITE_DEFAULT_MAX_FILES` / `KOFFER_INVITE_MAX_MAX_FILES` | `10` / `1000` | files per request (advanced option) |

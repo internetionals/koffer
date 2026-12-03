@@ -91,9 +91,13 @@ pub struct ServeArgs {
     #[arg(long, env = "KOFFER_OTP_LIFETIME", default_value = "10m", value_parser = humantime::parse_duration)]
     pub otp_lifetime: Duration,
     /// Require external parties to verify their email address (OTP) after
-    /// entering a sharing code.
+    /// entering a sharing code. When off, no locker asks for verification.
     #[arg(long, env = "KOFFER_REQUIRE_RECIPIENT_VERIFICATION", default_value_t = true, action = clap::ArgAction::Set)]
     pub require_recipient_verification: bool,
+    /// Owners may turn off email verification for a locker of theirs: anyone with the code
+    /// then opens it as one shared anonymous recipient (one download allowance).
+    #[arg(long, env = "KOFFER_ALLOW_UNVERIFIED_LOCKERS", default_value_t = true, action = clap::ArgAction::Set)]
+    pub allow_unverified_lockers: bool,
 
     /// Default / maximum time files are kept before automatic cleanup.
     #[arg(long, env = "KOFFER_RETENTION_DEFAULT", default_value = "7d", value_parser = humantime::parse_duration)]

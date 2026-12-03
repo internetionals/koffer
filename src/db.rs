@@ -158,6 +158,10 @@ INSERT INTO downloads(file_id, email, count)
 ALTER TABLE lockers DROP COLUMN recipient_email;
 ALTER TABLE lockers DROP COLUMN notified_at;
 "#,
+    // 5: a locker may let anyone with the code in without email verification.
+    r#"
+ALTER TABLE lockers ADD COLUMN require_verification INTEGER NOT NULL DEFAULT 1;
+"#,
 ];
 
 pub fn now() -> i64 {
@@ -266,15 +270,18 @@ pub struct Locker {
     pub owner_lang: String,
     /// Shares: the recipients may upload files into the locker too.
     pub allow_upload: bool,
+    /// External parties verify their email address (OTP) before they get in. When off,
+    /// everyone with the code is one shared anonymous recipient.
+    pub require_verification: bool,
     /// External parties (filled by `load_recipients`).
     pub recipients: Vec<Recipient>,
 }
 
 pub const LOCKER_COLS: &str = "id, code, kind, owner_email, notify_email, lang, title, message, created_at, access_until, \
     expires_at, e2e, key_check, key_delivery, max_files, quota_bytes, max_downloads, allow_download, allow_delete, allow_replace, \
-    allowed_extensions, filename_regex, revoked, owner_lang, allow_upload";
+    allowed_extensions, filename_regex, revoked, owner_lang, allow_upload, require_verification";
 /// Number of columns in LOCKER_COLS (extra selected columns follow at this index).
-pub const LOCKER_NCOLS: usize = 25;
+pub const LOCKER_NCOLS: usize = 26;
 
 impl Locker {
     pub fn from_row(r: &Row) -> rusqlite::Result<Self> {
@@ -304,6 +311,7 @@ impl Locker {
             revoked: r.get(22)?,
             owner_lang: r.get(23)?,
             allow_upload: r.get(24)?,
+            require_verification: r.get(25)?,
             recipients: Vec::new(),
         })
     }
@@ -432,6 +440,7 @@ mod tests {
         let l = Locker::by_code(&c, "AAAA-BBBB-CCCC-DDDD").unwrap().unwrap();
         assert_eq!(FileRow::list(&c, &l.id).unwrap().len(), 1);
         assert_eq!(l.recipient_emails(), vec!["b@y.org".to_string()]);
+        assert!(l.require_verification, "existing lockers keep requiring verification");
         // The foreign key follows the renamed table: deleting the locker cascades.
         c.execute("DELETE FROM lockers WHERE id = 'c1'", []).unwrap();
         assert_eq!(c.query_row("SELECT count(*) FROM files", [], |r| r.get::<_, i64>(0)).unwrap(), 0);

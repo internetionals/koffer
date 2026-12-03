@@ -274,5 +274,10 @@
   "owner.add": "Hinzufügen",
   "owner.add_hint": "Neue Empfänger werden nicht automatisch benachrichtigt: verwenden Sie „Senden“ neben der Adresse.",
   "owner.pending_some": "Noch nicht benachrichtigt: {list}",
-  "error.too_many_recipients": "Zu viele Empfänger für ein Schließfach."
+  "error.too_many_recipients": "Zu viele Empfänger für ein Schließfach.",
+  "form.require_verification": "E-Mail-Bestätigung verlangen",
+  "form.require_verification_hint": "Empfänger bestätigen ihre E-Mail-Adresse mit einem Code, bevor sie Zugriff erhalten. Ist dies ausgeschaltet, erhält jeder mit dem Schließfach-Code oder Link sofort Zugriff, und alle teilen sich ein Download-Kontingent pro Datei. Zum Ändern der Einstellungen müssen Sie sich weiterhin anmelden.",
+  "locker.verification": "E-Mail-Bestätigung",
+  "locker.no_verification": "aus: jeder mit dem Code hat Zugriff",
+  "error.verification_mandatory": "Die E-Mail-Bestätigung kann auf diesem Server nicht ausgeschaltet werden."
 }

@@ -274,5 +274,10 @@
   "owner.add": "Add",
   "owner.add_hint": "New recipients are not emailed automatically: use \"Send\" next to them.",
   "owner.pending_some": "Not notified yet: {list}",
-  "error.too_many_recipients": "Too many recipients for one locker."
+  "error.too_many_recipients": "Too many recipients for one locker.",
+  "form.require_verification": "Require email verification",
+  "form.require_verification_hint": "Recipients confirm their email address with a code before they get in. When off, anyone with the locker code or link gets in straight away, and they all share one download allowance per file. Changing the settings still requires you to log in.",
+  "locker.verification": "Email verification",
+  "locker.no_verification": "off: anyone with the code has access",
+  "error.verification_mandatory": "Email verification cannot be turned off on this server."
 }

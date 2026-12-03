@@ -274,5 +274,10 @@
   "owner.add": "Toevoegen",
   "owner.add_hint": "Nieuwe ontvangers krijgen niet automatisch een e-mail: gebruik \"Versturen\" naast hun adres.",
   "owner.pending_some": "Nog niet op de hoogte gebracht: {list}",
-  "error.too_many_recipients": "Te veel ontvangers voor één kluisje."
+  "error.too_many_recipients": "Te veel ontvangers voor één kluisje.",
+  "form.require_verification": "E-mailverificatie vereisen",
+  "form.require_verification_hint": "Ontvangers bevestigen hun e-mailadres met een code voordat ze erin kunnen. Staat dit uit, dan komt iedereen met de kluiscode of link direct binnen, en delen ze samen één downloadtegoed per bestand. Voor het wijzigen van de instellingen moet je nog steeds inloggen.",
+  "locker.verification": "E-mailverificatie",
+  "locker.no_verification": "uit: iedereen met de code heeft toegang",
+  "error.verification_mandatory": "E-mailverificatie kan op deze server niet worden uitgezet."
 }

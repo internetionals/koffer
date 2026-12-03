@@ -33,6 +33,9 @@ pub const TRANSLATIONS: &[(&str, &str)] = &[
     ("en", include_str!("../assets/i18n/en.json")),
     ("nl", include_str!("../assets/i18n/nl.json")),
     ("de", include_str!("../assets/i18n/de.json")),
+    ("fr", include_str!("../assets/i18n/fr.json")),
+    ("es", include_str!("../assets/i18n/es.json")),
+    ("it", include_str!("../assets/i18n/it.json")),
 ];
 
 pub type Strings = BTreeMap<String, String>;

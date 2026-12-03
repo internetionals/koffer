@@ -1,6 +1,22 @@
+<p align="center">
+  <img src="web/favicon.svg" alt="Koffer logo: a cream attaché case with a brass clasp on a green tile" width="112" height="112">
+</p>
+
 # Koffer
 
 **Secure, open-source file lockers.** *Koffer* is Dutch for a case or coffer.
+
+> Rain on the station roof. You slide a case into a locker, turn the key and walk
+> away without looking back. All the other party gets is a code. Hours later
+> they key it in, prove they're the one it was meant for, and leave with the
+> case. You never meet. When the time is up, the locker is emptied.
+
+Koffer is that locker, for files. Put files in a locker and send its code to the
+people who should collect them, or leave an empty locker for someone outside your
+organization to fill. You decide how long the locker stays open, how often each
+file can be taken out and when everything is destroyed. If the contents are
+truly secret, encrypt them in your browser so that not even the station master
+can look inside.
 
 Koffer is a single static Rust binary that serves a dependency-free single page web app for
 exchanging files with external parties:

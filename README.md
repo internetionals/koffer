@@ -27,7 +27,7 @@ and `O/0` and `I/L/1` treated as equal.
 - **Upload validation hook** (e.g. a virus scanner). Files that are not yet validated, or that failed validation, can only be downloaded through an explicit warning and get a `.unsafe` suffix. E2E files show a banner saying they were not validated.
 - **Encryption at rest** of the SQLite database (SQLCipher) and of all blobs, derived from one master key file.
 - Batched upload notifications, automatic cleanup and an audit log (in the database and in the log output).
-- English, Dutch and German UI and emails. Email templates (HTML and text) and translations can be exported and overridden.
+- English, Dutch, German, French, Spanish and Italian UI and emails. Email templates (HTML and text) and translations can be exported and overridden.
 - Basic theming: a custom logo and a custom stylesheet.
 - Strict security headers: a CSP that allows `'self'` only, with Trusted Types enforced (the UI never uses `innerHTML`), COOP/COEP/CORP, `no-referrer`, `noindex`, frame denial and HSTS. The only Trusted Types policy (`koffer-sw`) accepts exactly two script URLs: `/sw.js` and `/static/crypto.js`.
 

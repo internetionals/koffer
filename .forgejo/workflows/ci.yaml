@@ -14,8 +14,9 @@
 # Every build first runs the checks and unit tests (ci/check.sh), then builds
 # the image from the Containerfile and runs the smoke and browser tests against
 # the binary taken out of that image. Only then are tags pushed. Pull requests
-# from forks are built and tested but not published (Forgejo gives them no
-# OIDC token either).
+# from forks, and AGit pull requests (pushed to refs/for/main; their head is
+# refs/pull/<n>/head), are built and tested but not published: Forgejo gives
+# them no OIDC token.
 # cleanup.yaml removes the tags of deleted branches and closed pull requests.
 #
 # Needs a runner with the label `docker` whose Podman (or Docker) socket is
@@ -58,8 +59,8 @@ jobs:
     env:
       CI: "true"
       PR_NUMBER: ${{ github.event.pull_request.number }}
-      # Images are published for everything but pull requests from forks.
-      PUBLISH: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+      # Images are published for everything but pull requests from forks or AGit.
+      PUBLISH: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.event.pull_request.head.ref, 'refs/pull/')) }}
     steps:
       # Plain git instead of actions/checkout: the image has no Node.js, and
       # the repository is public. Tags are fetched for the `latest` decision.

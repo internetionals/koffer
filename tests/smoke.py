@@ -190,6 +190,12 @@ def main():
         anon = Client(srv.base)
         st, body, h = anon.req("GET", "/", raw=True)
         check(st == 200 and b"/static/app.js" in body, "index served")
+        fav = re.search(rb'href="(/favicon\.svg\?v=[0-9a-f]{12})"', body)
+        check(fav is not None, "favicon linked with its version")
+        st, _, h = anon.req("GET", fav.group(1).decode(), raw=True)
+        st2, _, h2 = anon.req("GET", "/favicon.svg", raw=True)
+        check(st == st2 == 200 and "immutable" in h["cache-control"] and h2["cache-control"] == "public, max-age=3600",
+              "versioned favicon cached for good, unversioned briefly")
         check("require-trusted-types-for 'script'" in h["content-security-policy"], "strict CSP with trusted types")
         check(h["x-frame-options"] == "DENY" and h["referrer-policy"] == "no-referrer", "frame/referrer headers")
         st, _, _ = anon.req("GET", "/c/ABCD-EFGH-JKMN-PQRS", raw=True)

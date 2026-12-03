@@ -3,11 +3,11 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
-use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -311,6 +311,15 @@ const FAVICON: &str = include_str!("../web/favicon.svg");
 const CRYPTO_JS: &str = include_str!("../web/crypto.js");
 const SW_JS: &str = include_str!("../web/sw.js");
 
+/// A hash of the favicon, in its URL in the page: that URL can be cached for good,
+/// and a new icon shows at once (a new hash is a new URL, for browsers and CDNs).
+static FAVICON_VERSION: LazyLock<String> = LazyLock::new(|| {
+    use sha2::Digest;
+    hex::encode(&sha2::Sha256::digest(FAVICON.as_bytes())[..6])
+});
+static INDEX: LazyLock<String> =
+    LazyLock::new(|| INDEX_HTML.replace(r#"href="/favicon.svg""#, &format!(r#"href="/favicon.svg?v={}""#, *FAVICON_VERSION)));
+
 pub struct Theme {
     pub logo: Option<(Vec<u8>, &'static str)>,
     pub css: Option<Vec<u8>>,
@@ -340,7 +349,13 @@ fn asset(ct: &'static str, body: impl Into<Body>, cache: &'static str) -> Respon
 }
 
 async fn index() -> Response {
-    asset("text/html; charset=utf-8", INDEX_HTML, "no-cache")
+    asset("text/html; charset=utf-8", INDEX.as_str(), "no-cache")
+}
+
+async fn favicon(Query(q): Query<HashMap<String, String>>) -> Response {
+    // Without the current version (an old page, or a browser asking on its own): briefly.
+    let cache = if q.get("v") == Some(&*FAVICON_VERSION) { "public, max-age=31536000, immutable" } else { "public, max-age=3600" };
+    asset("image/svg+xml", FAVICON, cache)
 }
 
 async fn i18n_json(State(st): St, Path(lang): Path<String>) -> Response {
@@ -419,7 +434,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         // Handled by the service worker; if it is not active, do nothing.
         .route("/sw-dl/{id}", get(|| async { StatusCode::NO_CONTENT }))
         .route("/static/app.css", get(|| async { asset("text/css; charset=utf-8", APP_CSS, "no-cache") }))
-        .route("/favicon.svg", get(|| async { asset("image/svg+xml", FAVICON, "public, max-age=86400") }))
+        .route("/favicon.svg", get(favicon))
         .route("/favicon.ico", get(|| async { StatusCode::NOT_FOUND }))
         .route("/robots.txt", get(|| async { asset("text/plain", "User-agent: *\nDisallow: /\n", "public, max-age=86400") }))
         .route("/theme/logo", get(theme_logo))
@@ -430,4 +445,15 @@ pub fn router(st: Arc<AppState>) -> Router {
         .layer(middleware::from_fn_with_state(st.clone(), client_ip_mw))
         .layer(middleware::from_fn_with_state(st.clone(), security_headers))
         .with_state(st)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn favicon_url_carries_its_version() {
+        assert_eq!(FAVICON_VERSION.len(), 12);
+        assert!(INDEX.contains(&format!(r#"href="/favicon.svg?v={}""#, *FAVICON_VERSION)), "index.html links /favicon.svg");
+    }
 }

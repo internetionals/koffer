@@ -2,7 +2,7 @@
 {% block content %}
 <p>{{ t("email.invite.updated_intro" if updated else "email.invite.intro", owner=owner) }}</p>
 {% if message %}<blockquote style="margin:16px 0;padding:8px 16px;border-left:4px solid #d1d5db;color:#374151;white-space:pre-wrap;">{{ message }}</blockquote>{% endif %}
-<p style="margin:24px 0;"><a href="{{ link }}" style="background:#2563eb;color:#ffffff;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:600;">{{ t("email.invite.button") }}</a></p>
+<p style="margin:24px 0;"><a href="{{ link }}" style="background:#0f5132;color:#ffffff;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:600;">{{ t("email.invite.button") }}</a></p>
 <p>{{ t("email.your_code") }} <strong style="font-family:Menlo,Consolas,monospace;font-size:17px;">{{ code }}</strong><br>
 <span style="color:#6b7280;">{{ t("email.enter_code_at", url=base_url) }}</span></p>
 <ul>
